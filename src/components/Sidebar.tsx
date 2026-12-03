@@ -18,7 +18,8 @@ import {
   ChevronRight,
   Calendar
 } from "lucide-react";
-import { ActiveTab } from "../types";
+import { ActiveTab, UserRole } from "../types";
+import { TABS_POR_PERFIL } from "../lib/permissoes";
 
 interface SidebarProps {
   activeTab: ActiveTab;
@@ -50,15 +51,8 @@ export function Sidebar({ activeTab, setActiveTab, userRole = "Administrador" }:
     { id: "PLANEAMENTO" as ActiveTab, label: "ACTIVIDADES", icon: Calendar },
     { id: "RELATORIOS" as ActiveTab, label: "RELATÓRIOS", icon: FileText },
     { id: "INSTRUCOES" as ActiveTab, label: "INSTRUÇÕES", icon: HelpCircle },
-  ].filter(item => {
-    if (userRole === "Tesoureiro") {
-      return item.id === "DASHBOARD" || item.id === "MILITANTES" || item.id === "QUOTAS" || item.id === "RELATORIOS";
-    }
-    if (userRole === "Secretário") {
-      return item.id === "DASHBOARD" || item.id === "MILITANTES" || item.id === "RELATORIOS";
-    }
-    return true; // Administrador
-  });
+  ].filter(item => TABS_POR_PERFIL[(userRole as UserRole)]?.includes(item.id) ?? false);
+
 
   return (
     <aside 

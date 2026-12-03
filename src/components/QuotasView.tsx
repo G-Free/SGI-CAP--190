@@ -23,17 +23,22 @@ import {
   FileText,
   AlertTriangle
 } from "lucide-react";
-import { Militante, QuotaPayment } from "../types";
+import { Militante, QuotaPayment, UserSession, EtapaAprovacao, Beneficiario } from "../types";
+import { useData, type NovaQuotaInput } from "../data/DataProvider";
+import { currentYear, todayISO, yearOptions } from "../lib/dates";
+import { buildCsv, downloadCsv } from "../lib/csv";
+import { validarQuotas } from "../lib/validation";
+import { VALOR_QUOTA_PADRAO } from "../lib/quotas";
 import { MplaCrestSvg } from "./Header";
 import { generateMonthlySharePDF } from "../lib/pdfReportGenerator";
 
 interface QuotasViewProps {
   militants: Militante[];
   payments: QuotaPayment[];
-  onAddPayment: (p: Omit<QuotaPayment, "id"> | Omit<QuotaPayment, "id">[]) => void;
-  onTogglePayment: (id: string) => void;
-  onDeletePayment: (id: string) => void;
+  onAddPayment: (p: NovaQuotaInput | NovaQuotaInput[]) => Promise<boolean>;
+  onEstornarPayment: (id: string, motivo: string) => Promise<boolean>;
   userRole?: string;
+  userSession?: UserSession;
 }
 
 const MONTHS_FULL = [
@@ -47,68 +52,24 @@ export function QuotasView({
   militants, 
   payments, 
   onAddPayment, 
-  onTogglePayment, 
-  onDeletePayment,
-  userRole = "Administrador"
+  onEstornarPayment,
+  userRole = "Administrador",
+  userSession
 }: QuotasViewProps) {
+  const data = useData();
+  const anoActual = currentYear();
+  const anosDisponiveis = useMemo(() => yearOptions(payments.map(p => p.ano)), [payments]);
   // Navigation inside Quotas Tab: "LIST", "MATRIX" or "DISTRIBUICAO"
   const [quotaSubTab, setQuotaSubTab] = useState<"LIST" | "MATRIX" | "DISTRIBUICAO">("LIST");
 
-  // State for monthly quota distribution beneficiaries & percentages
-  const [beneficiarios, setBeneficiarios] = useState<{ id: string; nome: string; percentagem: number; }[]>(() => {
-    const saved = localStorage.getItem("cap190_quota_beneficiaries");
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        // ignore
-      }
-    }
-    return [
-      { id: "cap190", nome: "CAP-190 (Comité Local)", percentagem: 40 },
-      { id: "distrito", nome: "Comité de Distrito (Ingombota)", percentagem: 25 },
-      { id: "provincial", nome: "Comité Provincial (Luanda)", percentagem: 15 },
-      { id: "central", nome: "Comité Central (Nacional)", percentagem: 10 },
-      { id: "solidariedade", nome: "Fundo de Solidariedade Social", percentagem: 5 },
-    ];
-  });
+  // Beneficiários da partilha e assinaturas: guardados na base de dados
+  const beneficiarios = data.beneficiarios;
+  const approvals = data.approvals;
+  const podeEditarBeneficiarios = userRole === "Administrador";
 
-  // State for monthly quota distribution approvals / signatures
-  interface ApprovalDetail {
-    nome: string;
-    data: string;
-    assinado: boolean;
-  }
-  interface MonthApproval {
-    elaborado?: ApprovalDetail;
-    verificado?: ApprovalDetail;
-    aprovado?: ApprovalDetail;
-    autorizado?: ApprovalDetail;
-    submetido?: boolean;
-    dataSubmissao?: string;
-  }
-  const [approvals, setApprovals] = useState<{ [monthYear: string]: MonthApproval }>(() => {
-    const saved = localStorage.getItem("cap190_quota_distribution_approvals");
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        // ignore
-      }
-    }
-    return {};
-  });
-
-  // Helper function to save beneficiaries & avoid useEffect complexity
-  const saveBeneficiarios = (newBenefs: typeof beneficiarios) => {
-    setBeneficiarios(newBenefs);
-    localStorage.setItem("cap190_quota_beneficiaries", JSON.stringify(newBenefs));
-  };
-
-  // Helper function to save approvals
-  const saveApprovals = (newApprovals: typeof approvals) => {
-    setApprovals(newApprovals);
-    localStorage.setItem("cap190_quota_distribution_approvals", JSON.stringify(newApprovals));
+  const saveBeneficiarios = (newBenefs: Beneficiario[]) => {
+    if (!podeEditarBeneficiarios) return;
+    void data.setSetting("beneficiarios_partilha", newBenefs);
   };
 
   // State for active report modal
@@ -116,29 +77,19 @@ export function QuotasView({
   const [selectedReportYear, setSelectedReportYear] = useState<number | null>(null);
   const [reportEmissionDate, setReportEmissionDate] = useState(() => new Date().toISOString().split("T")[0]);
   const [cardReportMonth, setCardReportMonth] = useState<number>(new Date().getMonth() + 1);
-  const [cardReportYear, setCardReportYear] = useState<number>(2026);
+  const [cardReportYear, setCardReportYear] = useState<number>(currentYear());
 
   // Form states for adding/editing a beneficiary
   const [isAddingBeneficiary, setIsAddingBeneficiary] = useState(false);
   const [newBenefNome, setNewBenefNome] = useState("");
   const [newBenefPct, setNewBenefPct] = useState<number>(5);
 
-  // Sign inputs for each signature category
-  const [signInputs, setSignInputs] = useState({
-    elaboradoNome: "",
-    elaboradoData: new Date().toISOString().split("T")[0],
-    verificadoNome: "",
-    verificadoData: new Date().toISOString().split("T")[0],
-    aprovadoNome: "",
-    aprovadoData: new Date().toISOString().split("T")[0],
-    autorizadoNome: "",
-    autorizadoData: new Date().toISOString().split("T")[0],
-  });
+
 
   // Search and Filter States
   const [searchTerm, setSearchTerm] = useState("");
   const [selectedMonthFilter, setSelectedMonthFilter] = useState<number | "Todos">("Todos");
-  const [selectedYearFilter, setSelectedYearFilter] = useState<number | "Todos">(2026);
+  const [selectedYearFilter, setSelectedYearFilter] = useState<number | "Todos">(currentYear());
   const [sectorFilter, setSectorFilter] = useState("Todos");
   const [zoneFilter, setZoneFilter] = useState("Todos");
   const [onlyPendingCurrentMonth, setOnlyPendingCurrentMonth] = useState(false);
@@ -158,10 +109,13 @@ export function QuotasView({
   const [isFormOpen, setIsFormOpen] = useState(false);
   const [formMilitanteId, setFormMilitanteId] = useState("");
   const [formMes, setFormMes] = useState<number>(new Date().getMonth() + 1);
-  const [formAno, setFormAno] = useState<number>(2026);
-  const [formValor, setFormValor] = useState<string>("10000"); // 10,000 AKZ standard
+  const [formAno, setFormAno] = useState<number>(currentYear());
+  const [formValor, setFormValor] = useState<string>(String(VALOR_QUOTA_PADRAO));
   const [formMesesQtd, setFormMesesQtd] = useState<number>(1); // Number of months to pay
-  const [formDataPagamento, setFormDataPagamento] = useState(new Date().toISOString().split("T")[0]);
+  const [formDataPagamento, setFormDataPagamento] = useState(todayISO());
+  const [formErros, setFormErros] = useState<string[]>([]);
+  const [aGravar, setAGravar] = useState(false);
+  const [motivoAccao, setMotivoAccao] = useState("");
 
   // Confirmation modal state for payments validation and estorno
   const [confirmAction, setConfirmAction] = useState<{
@@ -173,7 +127,9 @@ export function QuotasView({
       ref: string;
       valor: string;
     };
-    onConfirm: () => void;
+    /** Estornos exigem motivo (fica na auditoria). */
+    requerMotivo?: boolean;
+    onConfirm: (motivo: string) => void | Promise<unknown>;
   } | null>(null);
 
   // Pagination
@@ -260,92 +216,75 @@ export function QuotasView({
   }, [filteredPayments]);
 
   // Handlers
-  const handleAddQuotaSubmit = (e: React.FormEvent) => {
+  const handleAddQuotaSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (aGravar) return;
 
-    if (!formMilitanteId) {
-      alert("Por favor, selecione um militante.");
-      return;
-    }
-
-    const selectedMilitante = militants.find(m => m.id === formMilitanteId);
-    if (!selectedMilitante) return;
-
-    const singleMonthValue = parseInt(formValor, 10) || 0;
-    const paymentsList: Omit<QuotaPayment, "id">[] = [];
-
+    const singleMonthValue = Number(formValor);
+    const paymentsList: NovaQuotaInput[] = [];
     for (let i = 0; i < formMesesQtd; i++) {
-      const currentStepMes = ((formMes - 1 + i) % 12) + 1;
-      const currentStepAno = formAno + Math.floor((formMes - 1 + i) / 12);
-      
       paymentsList.push({
         militanteId: formMilitanteId,
-        militanteNome: selectedMilitante.nome,
-        mes: currentStepMes,
-        ano: currentStepAno,
+        mes: ((formMes - 1 + i) % 12) + 1,
+        ano: formAno + Math.floor((formMes - 1 + i) / 12),
         valor: singleMonthValue,
-        pago: true,
-        dataPagamento: formDataPagamento
+        dataPagamento: formDataPagamento,
       });
     }
 
-    onAddPayment(paymentsList);
+    const erros = validarQuotas(paymentsList, payments, todayISO());
+    setFormErros(erros);
+    if (erros.length > 0) return;
 
-    setIsFormOpen(false);
-    setFormMilitanteId("");
-    setFormMesesQtd(1); // Reset to 1 month
+    setAGravar(true);
+    const ok = await onAddPayment(paymentsList);
+    setAGravar(false);
+    if (ok) {
+      setIsFormOpen(false);
+      setFormMilitanteId("");
+      setFormMesesQtd(1);
+    }
   };
 
   const handleToggle = (id: string) => {
     const p = payments.find(pay => pay.id === id);
     if (!p) return;
+    const details = {
+      militante: p.militanteNome,
+      ref: `${MONTHS_FULL[p.mes - 1]} / ${p.ano}`,
+      valor: formatAKZ(p.valor)
+    };
 
     if (p.pago) {
       setConfirmAction({
         type: "ESTORNAR",
         title: "Estornar Pagamento",
-        message: `Confirma o estorno desta quota no sistema? O estado da transação passará a "Cancelado" e o valor correspondente será retirado do balanço financeiro consolidado.`,
-        details: {
-          militante: p.militanteNome,
-          ref: `${MONTHS_FULL[p.mes - 1]} / ${p.ano}`,
-          valor: formatAKZ(p.valor)
-        },
-        onConfirm: () => onTogglePayment(id)
+        message: `O registo é mantido com o estado "Estornado" e o valor sai do balanço. Indique o motivo — fica registado na auditoria.`,
+        details,
+        requerMotivo: true,
+        onConfirm: (motivo) => onEstornarPayment(id, motivo)
       });
     } else {
+      const jaPago = payments.some(x => x.pago && x.militanteId === p.militanteId && x.mes === p.mes && x.ano === p.ano);
+      if (jaPago) return;
       setConfirmAction({
         type: "VALIDATE",
-        title: "Validar Pagamento",
-        message: `Confirma a validação e reposição deste pagamento de quota? O estado passará a "Pago" e será contabilizado nas estatísticas financeiras.`,
-        details: {
-          militante: p.militanteNome,
-          ref: `${MONTHS_FULL[p.mes - 1]} / ${p.ano}`,
-          valor: formatAKZ(p.valor)
-        },
-        onConfirm: () => onTogglePayment(id)
+        title: "Repor Pagamento",
+        message: `Será lançado um novo pagamento desta quota com data de hoje. O registo estornado mantém-se no histórico.`,
+        details,
+        onConfirm: () => onAddPayment({ militanteId: p.militanteId, mes: p.mes, ano: p.ano, valor: p.valor, dataPagamento: todayISO() })
       });
     }
   };
 
+  // Quotas nunca são apagadas: "excluir" passou a ser um estorno com motivo.
   const handleDelete = (id: string) => {
     const p = payments.find(pay => pay.id === id);
-    if (!p) return;
-
-    setConfirmAction({
-      type: "DELETE",
-      title: "Excluir Registo",
-      message: `Atenção extrema: Esta acção irá remover de forma permanente o registo de quota do histórico financeiro. Este procedimento é irreversível.`,
-      details: {
-        militante: p.militanteNome,
-        ref: `${MONTHS_FULL[p.mes - 1]} / ${p.ano}`,
-        valor: formatAKZ(p.valor)
-      },
-      onConfirm: () => onDeletePayment(id)
-    });
+    if (p?.pago) handleToggle(id);
   };
 
   const matrixYear = useMemo(() => {
-    return selectedYearFilter === "Todos" ? 2026 : selectedYearFilter;
+    return selectedYearFilter === "Todos" ? anoActual : selectedYearFilter;
   }, [selectedYearFilter]);
 
   const filteredMilitantesForMatrix = useMemo(() => {
@@ -360,8 +299,8 @@ export function QuotasView({
     }
 
     if (onlyPendingCurrentMonth) {
-      const curMonth = new Date().getMonth() + 1; // 7 (Julho)
-      const curYear = 2026; // Year context of the app
+      const curMonth = new Date().getMonth() + 1;
+      const curYear = anoActual;
       result = result.filter(m => {
         const hasPaid = payments.some(
           p => p.militanteId === m.id && p.mes === curMonth && p.ano === curYear && p.pago
@@ -408,41 +347,20 @@ export function QuotasView({
     if (!selectedMilitante) return;
 
     if (existingPayment) {
-      setConfirmAction({
-        type: "ESTORNAR",
-        title: "Remover Quota (Matriz)",
-        message: `Deseja realmente remover e estornar o pagamento desta quota através da matriz de controlo rápido para o ano de ${matrixYear}?`,
-        details: {
-          militante: selectedMilitante.nome,
-          ref: `${MONTHS_FULL[mesNum - 1]} / ${matrixYear}`,
-          valor: formatAKZ(existingPayment.valor)
-        },
-        onConfirm: () => onDeletePayment(existingPayment.id)
-      });
+      handleToggle(existingPayment.id);
     } else {
-      // Create quick payment of 10,000 for matrixYear
-      const formattedMonth = mesNum < 10 ? `0${mesNum}` : `${mesNum}`;
-      const quickValor = 10000;
+      // Lançamento rápido do valor de referência, pago hoje
+      const quickValor = VALOR_QUOTA_PADRAO;
       setConfirmAction({
         type: "VALIDATE",
         title: "Lançamento Rápido (Matriz)",
-        message: `Confirma o lançamento rápido de pagamento de quota diretamente a partir da matriz de controlo para o ano de ${matrixYear}?`,
+        message: `Confirma o lançamento da quota de ${MONTHS_FULL[mesNum - 1]} de ${matrixYear}, paga hoje?`,
         details: {
           militante: selectedMilitante.nome,
           ref: `${MONTHS_FULL[mesNum - 1]} / ${matrixYear}`,
           valor: formatAKZ(quickValor)
         },
-        onConfirm: () => {
-          onAddPayment({
-            militanteId,
-            militanteNome: selectedMilitante.nome,
-            mes: mesNum,
-            ano: matrixYear,
-            valor: quickValor,
-            pago: true,
-            dataPagamento: `${matrixYear}-${formattedMonth}-05`
-          });
-        }
+        onConfirm: () => onAddPayment({ militanteId, mes: mesNum, ano: matrixYear, valor: quickValor, dataPagamento: todayISO() })
       });
     }
   };
@@ -458,27 +376,16 @@ export function QuotasView({
     ];
 
     const rows = filteredPayments.map(p => [
-      `"${p.militanteNome.replace(/"/g, '""')}"`,
+      p.militanteNome,
       MONTHS_FULL[p.mes - 1],
       p.ano,
       p.valor,
       p.dataPagamento || "",
-      p.pago ? "Pago" : "Pendente"
+      p.pago ? "Pago" : `Estornado${p.motivoEstorno ? ` (${p.motivoEstorno})` : ""}`
     ]);
 
-    const csvContent = [
-      headers.join(";"),
-      ...rows.map(row => row.join(";"))
-    ].join("\n");
-
-    const blob = new Blob(["\ufeff" + csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.setAttribute("href", url);
-    link.setAttribute("download", `pagamentos_cap190_${new Date().toISOString().split("T")[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsv(`pagamentos_cap190_${todayISO()}.csv`, buildCsv(headers, rows));
+    void data.registarExportacao("quotas_csv", rows.length);
   };
 
   const handleExportMatrixCSV = () => {
@@ -511,31 +418,20 @@ export function QuotasView({
         .reduce((sum, pay) => sum + pay.valor, 0);
 
       return [
-        `"${m.id}"`,
-        `"${m.nome.replace(/"/g, '""')}"`,
-        `"${(m.numeroCartao || "").replace(/"/g, '""')}"`,
-        `"${(m.setor || "").replace(/"/g, '""')}"`,
-        `"${(m.zona || "").replace(/"/g, '""')}"`,
-        `"${m.estado}"`,
+        m.id,
+        m.nome,
+        m.numeroCartao || "",
+        m.setor || "",
+        m.zona || "",
+        m.estado,
         ...monthStatuses,
         totalPaidMonths,
         totalValue
       ];
     });
 
-    const csvContent = [
-      headers.join(";"),
-      ...rows.map(row => row.join(";"))
-    ].join("\n");
-
-    const blob = new Blob(["\ufeff" + csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.setAttribute("href", url);
-    link.setAttribute("download", `matriz_arrecadacao_${matrixYear}_${new Date().toISOString().split("T")[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsv(`matriz_arrecadacao_${matrixYear}_${todayISO()}.csv`, buildCsv(headers, rows));
+    void data.registarExportacao("matriz_quotas_csv", rows.length);
   };
 
   return (
@@ -619,7 +515,7 @@ export function QuotasView({
             {formatAKZ(stats.totalCollected)}
           </span>
           <p className="text-[10px] text-blue-100 font-bold mt-2">
-            Acumulado no ano fiscal de 2026
+            {selectedYearFilter === "Todos" ? "Acumulado de todos os anos" : `Acumulado no ano fiscal de ${selectedYearFilter}`}
           </p>
         </div>
 
@@ -748,10 +644,7 @@ export function QuotasView({
                 id="quota-year-select"
               >
                 <option value="Todos">Todos os Anos</option>
-                <option value="2025">2025</option>
-                <option value="2026">2026</option>
-                <option value="2027">2027</option>
-                <option value="2028">2028</option>
+                {anosDisponiveis.map(a => <option key={a} value={a}>{a}</option>)}
               </select>
             </div>
           </div>
@@ -811,7 +704,7 @@ export function QuotasView({
               <div className="w-8 h-4 bg-zinc-200 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-zinc-300 after:border after:rounded-full after:h-3.5 after:w-3.5 after:transition-all peer-checked:bg-red-600"></div>
               <span className="ml-2 text-xs font-black text-red-700 uppercase tracking-tight flex items-center gap-1">
                 <AlertTriangle className="w-3.5 h-3.5 text-amber-500 animate-bounce" />
-                Apenas Não Regularizados ({MONTHS_FULL[new Date().getMonth()]} 2026)
+                Apenas Não Regularizados ({MONTHS_FULL[new Date().getMonth()]} {anoActual})
               </span>
             </label>
           </div>
@@ -882,8 +775,13 @@ export function QuotasView({
                               ? "bg-emerald-50 text-emerald-700 border border-emerald-200" 
                               : "bg-red-50 text-red-700 border border-red-200"
                           }`}>
-                            {p.pago ? "Pago" : "Cancelado"}
+                            {p.pago ? "Pago" : "Estornado"}
                           </span>
+                          {!p.pago && p.motivoEstorno && (
+                            <span className="block text-[9px] font-bold text-zinc-400 mt-0.5 max-w-[160px] truncate" title={p.motivoEstorno}>
+                              {p.motivoEstorno}
+                            </span>
+                          )}
                         </td>
                         <td className="py-3 px-4">
                           <div className="flex items-center justify-center gap-1.5">
@@ -895,7 +793,7 @@ export function QuotasView({
                                 Auditado
                               </span>
                             ) : (
-                              <>
+                              (p.pago || !payments.some(x => x.pago && x.militanteId === p.militanteId && x.mes === p.mes && x.ano === p.ano)) ? (
                                 <button
                                   onClick={() => handleToggle(p.id)}
                                   className={`p-1 border rounded cursor-pointer transition-colors ${
@@ -903,20 +801,14 @@ export function QuotasView({
                                       ? "text-zinc-500 hover:text-amber-600 bg-zinc-50 hover:bg-amber-50 border-zinc-200" 
                                       : "text-zinc-500 hover:text-emerald-600 bg-zinc-50 hover:bg-emerald-50 border-zinc-200"
                                   }`}
-                                  title={p.pago ? "Estornar Pagamento" : "Validar Pagamento"}
+                                  title={p.pago ? "Estornar Pagamento" : "Repor Pagamento"}
                                   id={`toggle-pay-${p.id}`}
                                 >
                                   {p.pago ? <X className="w-3.5 h-3.5" /> : <Check className="w-3.5 h-3.5" />}
                                 </button>
-                                <button
-                                  onClick={() => handleDelete(p.id)}
-                                  className="p-1 text-zinc-500 hover:text-red-600 bg-zinc-50 hover:bg-red-50 border border-zinc-200 rounded cursor-pointer transition-colors"
-                                  title="Excluir Transação"
-                                  id={`delete-pay-${p.id}`}
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              </>
+                              ) : (
+                                <span className="text-[9px] font-black text-zinc-400 uppercase">Histórico</span>
+                              )
                             )}
                           </div>
                         </td>
@@ -971,7 +863,7 @@ export function QuotasView({
                 <span className="relative inline-flex rounded-full h-2 w-2 bg-blue-500"></span>
               </span>
               <span>
-                Visualização Consolidada: Como selecionou <strong className="text-blue-900 font-black">"Todos os Anos"</strong> no filtro superior, a Matriz de Quotas está a exibir o ano de <strong className="text-blue-900 font-black">2026</strong> por predefinição. Altere o filtro de ano acima para gerir outros períodos.
+                Visualização Consolidada: Como selecionou <strong className="text-blue-900 font-black">"Todos os Anos"</strong> no filtro superior, a Matriz de Quotas está a exibir o ano de <strong className="text-blue-900 font-black">{anoActual}</strong> por predefinição. Altere o filtro de ano acima para gerir outros períodos.
               </span>
             </div>
           )}
@@ -1256,6 +1148,8 @@ export function QuotasView({
                         }}
                         className="w-full px-2 py-1.5 text-xs border border-zinc-300 rounded focus:outline-none bg-zinc-50 font-black text-zinc-700 cursor-pointer"
                         id="preset-presets-selector"
+                        disabled={!podeEditarBeneficiarios}
+                        title={podeEditarBeneficiarios ? undefined : "Apenas o Administrador pode alterar o modelo de partilha."}
                       >
                         <option value="">-- Escolher Modelo Rápido 100% --</option>
                         <option value="cc_cap_15_85">Modelo Comité Central (15%) e CAP (85%)</option>
@@ -1291,6 +1185,7 @@ export function QuotasView({
                         <button
                           type="button"
                           onClick={handleAutoBalance}
+                          disabled={!podeEditarBeneficiarios}
                           className="w-full py-1 px-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded text-[9px] font-black uppercase flex items-center justify-center gap-1 cursor-pointer transition-colors"
                         >
                           <Check className="w-3 h-3 text-yellow-300" />
@@ -1329,10 +1224,7 @@ export function QuotasView({
                             onChange={(e) => setCardReportYear(parseInt(e.target.value, 10))}
                             className="w-full px-2 py-1.5 text-xs border border-zinc-300 rounded focus:outline-none bg-white font-mono font-bold"
                           >
-                            <option value={2025}>2025</option>
-                            <option value={2026}>2026</option>
-                            <option value={2027}>2027</option>
-                            <option value={2028}>2028</option>
+                            {anosDisponiveis.map(a => <option key={a} value={a}>{a}</option>)}
                           </select>
                         </div>
                       </div>
@@ -1378,17 +1270,14 @@ export function QuotasView({
                 <div className="flex items-center gap-1">
                   <span className="text-[10px] uppercase font-extrabold text-zinc-400">Ano Fiscal:</span>
                   <select
-                    value={selectedYearFilter === "Todos" ? 2026 : selectedYearFilter}
+                    value={selectedYearFilter === "Todos" ? anoActual : selectedYearFilter}
                     onChange={(e) => {
                       const val = parseInt(e.target.value, 10);
                       setSelectedYearFilter(val);
                     }}
                     className="px-2 py-1 text-xs border border-zinc-300 rounded font-bold font-mono bg-zinc-50 hover:bg-zinc-100 cursor-pointer text-zinc-700"
                   >
-                    <option value="2025">2025</option>
-                    <option value="2026">2026</option>
-                    <option value="2027">2027</option>
-                    <option value="2028">2028</option>
+                    {anosDisponiveis.map(a => <option key={a} value={a}>{a}</option>)}
                   </select>
                 </div>
               </div>
@@ -1409,7 +1298,7 @@ export function QuotasView({
                   <tbody className="divide-y divide-zinc-100 font-semibold text-zinc-700">
                     {Array.from({ length: 12 }).map((_, idx) => {
                       const monthNum = idx + 1;
-                      const yearNum = selectedYearFilter === "Todos" ? 2026 : selectedYearFilter;
+                      const yearNum = selectedYearFilter === "Todos" ? anoActual : selectedYearFilter;
                       
                       // Calculate values
                       const collected = payments
@@ -1424,18 +1313,23 @@ export function QuotasView({
                       const approvalKey = `${monthNum}-${yearNum}`;
                       const appState = approvals[approvalKey] || {};
                       
+                      // Fluxo de homologação: elaborado (Tesoureiro) → autorizado (Coordenador) → submetido
                       let signedCount = 0;
                       if (appState.elaborado?.assinado) signedCount++;
-                      if (appState.verificado?.assinado) signedCount++;
-                      if (appState.aprovado?.assinado) signedCount++;
                       if (appState.autorizado?.assinado) signedCount++;
 
                       let statusBadge = (
                         <span className="inline-block px-2 py-0.5 rounded text-[9px] font-black bg-zinc-100 text-zinc-400 border border-zinc-200 uppercase">
-                          PENDENTE (0/4)
+                          PENDENTE (0/2)
                         </span>
                       );
-                      if (signedCount === 4) {
+                      if (appState.submetido) {
+                        statusBadge = (
+                          <span className="inline-block px-2 py-0.5 rounded text-[9px] font-black bg-blue-50 text-blue-700 border border-blue-200 uppercase">
+                            ✓ SUBMETIDO
+                          </span>
+                        );
+                      } else if (signedCount === 2) {
                         statusBadge = (
                           <span className="inline-block px-2 py-0.5 rounded text-[9px] font-black bg-emerald-50 text-emerald-700 border border-emerald-200 uppercase">
                             ✓ HOMOLOGADO
@@ -1444,7 +1338,7 @@ export function QuotasView({
                       } else if (signedCount > 0) {
                         statusBadge = (
                           <span className="inline-block px-2 py-0.5 rounded text-[9px] font-black bg-amber-50 text-amber-700 border border-amber-200 uppercase">
-                            PROCESSANDO ({signedCount}/4)
+                            PROCESSANDO ({signedCount}/2)
                           </span>
                         );
                       }
@@ -1540,60 +1434,26 @@ export function QuotasView({
         // Fetch list of payments in this month/year to show on the report
         const monthPayments = payments.filter(p => p.pago && p.mes === monthNum && p.ano === yearNum);
 
-        const handleSign = (roleKey: "elaborado" | "verificado" | "aprovado" | "autorizado") => {
-          const typedName = signInputs[`${roleKey}Nome` as keyof typeof signInputs];
-          const typedDate = signInputs[`${roleKey}Data` as keyof typeof signInputs];
+        // Assinaturas: registadas no servidor com o utilizador autenticado e a data do servidor.
+        const podeAssinar = (etapa: EtapaAprovacao) =>
+          !appState.submetido &&
+          (etapa === "elaborado" ? userRole === "Administrador" || userRole === "Tesoureiro" : userRole === "Administrador") &&
+          !(etapa === "autorizado" && appState.elaborado?.assinadoPor === userSession?.id);
+        const podeAnular = (etapa: EtapaAprovacao) =>
+          !appState.submetido &&
+          (userRole === "Administrador" || appState[etapa]?.assinadoPor === userSession?.id) &&
+          !(etapa === "elaborado" && appState.autorizado?.assinado);
 
-          if (!typedName.trim()) {
-            alert(`Por favor, insira o nome do responsável por este pelouro.`);
-            return;
-          }
-
-          const updatedApproval = {
-            ...appState,
-            [roleKey]: {
-              nome: typedName,
-              data: typedDate,
-              assinado: true
-            }
-          };
-
-          const newApprovals = {
-            ...approvals,
-            [approvalKey]: updatedApproval
-          };
-
-          saveApprovals(newApprovals);
+        const handleSign = (roleKey: EtapaAprovacao) => {
+          void data.assinar(monthNum, yearNum, roleKey);
         };
 
-        const handleClearSign = (roleKey: "elaborado" | "verificado" | "aprovado" | "autorizado") => {
-          const updatedApproval = {
-            ...appState,
-            [roleKey]: undefined
-          };
-
-          const newApprovals = {
-            ...approvals,
-            [approvalKey]: updatedApproval
-          };
-
-          saveApprovals(newApprovals);
+        const handleClearSign = (roleKey: EtapaAprovacao) => {
+          void data.anularAssinatura(monthNum, yearNum, roleKey);
         };
 
         const handleSubmeter = () => {
-          const updatedApproval = {
-            ...appState,
-            submetido: true,
-            dataSubmissao: new Date().toISOString().split("T")[0]
-          };
-
-          const newApprovals = {
-            ...approvals,
-            [approvalKey]: updatedApproval
-          };
-
-          saveApprovals(newApprovals);
-          alert(`O relatório homologado do mês de ${MONTHS_FULL[monthNum - 1]} foi submetido digitalmente ao Comité do Distrito com sucesso!`);
+          void data.submeter(monthNum, yearNum);
         };
 
         return (
@@ -1712,7 +1572,7 @@ export function QuotasView({
                         <span>✓ Relatório Submetido</span>
                       </div>
                     ) : (
-                      <button
+                      (userRole === "Administrador" || userRole === "Tesoureiro") && <button
                         onClick={handleSubmeter}
                         className="flex items-center gap-1.5 px-4 py-2 text-xs font-black text-white bg-blue-700 hover:bg-blue-800 rounded-lg shadow-sm transition-all cursor-pointer select-none border border-blue-600"
                         id="submit-dist-report-btn"
@@ -1928,20 +1788,16 @@ export function QuotasView({
                           <span className="text-[7.5px] text-zinc-500 font-mono mt-0.5 block">
                             {appState.elaborado?.assinado 
                               ? `Registado em: ${appState.elaborado.data.split("-").reverse().join("/")}`
-                              : "Data: ____/____/2026   [ Carimbo ]"}
+                              : `Data: ____/____/${yearNum}   [ Carimbo ]`}
                           </span>
                         </div>
 
                         {/* Setup fields - Hidden on print */}
-                        {!appState.elaborado?.assinado && (
+                        {!appState.elaborado?.assinado && podeAssinar("elaborado") && (
                           <div className="py-1.5 space-y-2 no-print border-t border-zinc-100 pt-2">
-                            <input
-                              type="text"
-                              placeholder="Nome do Tesoureiro"
-                              value={signInputs.elaboradoNome}
-                              onChange={(e) => setSignInputs(prev => ({ ...prev, elaboradoNome: e.target.value }))}
-                              className="w-full px-2 py-1 text-[10px] border border-zinc-300 rounded focus:outline-none bg-white font-bold"
-                            />
+                            <p className="text-[9px] font-bold text-zinc-500">
+                              Assinará como <strong className="text-zinc-800">{userSession?.nome}</strong> (data do servidor)
+                            </p>
                             <button
                               type="button"
                               onClick={() => handleSign("elaborado")}
@@ -1954,13 +1810,13 @@ export function QuotasView({
 
                         <div className="pt-2 border-t border-zinc-200/50">
                           <span className="font-black text-zinc-800 uppercase text-[9px]">Tesoureiro CAP-190</span>
-                          {appState.elaborado?.assinado && (
+                          {appState.elaborado?.assinado && podeAnular("elaborado") && (
                             <button
                               type="button"
                               onClick={() => handleClearSign("elaborado")}
                               className="text-[8px] text-red-600 font-bold underline hover:text-red-800 block mt-1 mx-auto no-print cursor-pointer"
                             >
-                              Limpar Registo
+                              Anular Assinatura
                             </button>
                           )}
                         </div>
@@ -1981,20 +1837,16 @@ export function QuotasView({
                           <span className="text-[7.5px] text-zinc-500 font-mono mt-0.5 block">
                             {appState.autorizado?.assinado 
                               ? `Registado em: ${appState.autorizado.data.split("-").reverse().join("/")}`
-                              : "Data: ____/____/2026   [ Carimbo ]"}
+                              : `Data: ____/____/${yearNum}   [ Carimbo ]`}
                           </span>
                         </div>
 
                         {/* Setup fields - Hidden on print */}
-                        {!appState.autorizado?.assinado && (
+                        {!appState.autorizado?.assinado && podeAssinar("autorizado") && (
                           <div className="py-1.5 space-y-2 no-print border-t border-zinc-100 pt-2">
-                            <input
-                              type="text"
-                              placeholder="Nome do Coordenador"
-                              value={signInputs.autorizadoNome}
-                              onChange={(e) => setSignInputs(prev => ({ ...prev, autorizadoNome: e.target.value }))}
-                              className="w-full px-2 py-1 text-[10px] border border-zinc-300 rounded focus:outline-none bg-white font-bold"
-                            />
+                            <p className="text-[9px] font-bold text-zinc-500">
+                              Assinará como <strong className="text-zinc-800">{userSession?.nome}</strong> (data do servidor)
+                            </p>
                             <button
                               type="button"
                               onClick={() => handleSign("autorizado")}
@@ -2007,13 +1859,13 @@ export function QuotasView({
 
                         <div className="pt-2 border-t border-zinc-200/50">
                           <span className="font-black text-zinc-800 uppercase text-[9px]">Coordenador do CAP-190</span>
-                          {appState.autorizado?.assinado && (
+                          {appState.autorizado?.assinado && podeAnular("autorizado") && (
                             <button
                               type="button"
                               onClick={() => handleClearSign("autorizado")}
                               className="text-[8px] text-red-600 font-bold underline hover:text-red-800 block mt-1 mx-auto no-print cursor-pointer"
                             >
-                              Limpar Registo
+                              Anular Assinatura
                             </button>
                           )}
                         </div>
@@ -2042,18 +1894,6 @@ export function QuotasView({
 
               {/* Modal Footer (hidden on print) */}
               <div className="bg-zinc-100 px-5 py-3.5 flex justify-end gap-2 border-t border-zinc-200 no-print">
-                <button
-                  onClick={() => {
-                    saveApprovals(approvals);
-                    alert("Relatório de partilha e assinaturas salvos com sucesso!");
-                    setSelectedReportMonth(null);
-                    setSelectedReportYear(null);
-                  }}
-                  className="px-4 py-2 bg-emerald-700 hover:bg-emerald-800 text-white rounded-lg text-xs font-black uppercase tracking-wider shadow-xs cursor-pointer flex items-center gap-1.5"
-                >
-                  <Check className="w-4 h-4 text-yellow-300" />
-                  <span>Salvar</span>
-                </button>
                 <button
                   onClick={() => {
                     setSelectedReportMonth(null);
@@ -2138,6 +1978,8 @@ export function QuotasView({
                     required
                     value={formAno}
                     onChange={(e) => setFormAno(parseInt(e.target.value, 10))}
+                    min={2000}
+                    max={2100}
                     className="w-full px-3 py-2 font-mono font-bold border border-zinc-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-red-600 focus:border-red-600 bg-zinc-50 text-xs"
                     id="payform-input-year"
                   />
@@ -2153,6 +1995,9 @@ export function QuotasView({
                       required
                       value={formValor}
                       onChange={(e) => setFormValor(e.target.value)}
+                      min={1}
+                      max={10000000}
+                      step={1}
                       placeholder="Ex: 10000"
                       className="w-full pl-11 pr-3 py-2 font-mono font-black border border-zinc-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-red-600 focus:border-red-600 bg-zinc-50 text-xs"
                       id="payform-input-amount"
@@ -2186,6 +2031,7 @@ export function QuotasView({
                     type="date"
                     required
                     value={formDataPagamento}
+                    max={todayISO()}
                     onChange={(e) => setFormDataPagamento(e.target.value)}
                     className="w-full px-3 py-2 font-mono font-bold border border-zinc-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-red-600 focus:border-red-600 bg-zinc-50 text-xs cursor-pointer"
                     id="payform-input-paydate"
@@ -2212,6 +2058,12 @@ export function QuotasView({
                 </div>
               </div>
 
+              {formErros.length > 0 && (
+                <ul className="p-3 rounded-lg border border-red-200 bg-red-50 text-red-800 text-[11px] font-bold list-disc pl-6 space-y-0.5" role="alert" id="payform-errors">
+                  {formErros.map(err => <li key={err}>{err}</li>)}
+                </ul>
+              )}
+
               {/* Footer buttons */}
               <div className="pt-4 border-t border-zinc-100 flex items-center justify-end gap-2" id="payform-actions">
                 <button
@@ -2224,11 +2076,12 @@ export function QuotasView({
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-red-700 hover:bg-red-800 text-white rounded-lg font-black shadow-sm transition-colors cursor-pointer flex items-center gap-1"
+                  disabled={aGravar}
+                  className="px-5 py-2 bg-red-700 hover:bg-red-800 disabled:opacity-50 text-white rounded-lg font-black shadow-sm transition-colors cursor-pointer flex items-center gap-1"
                   id="payform-submit"
                 >
                   <Check className="w-4 h-4 text-yellow-400" />
-                  <span>Registar Pagamento</span>
+                  <span>{aGravar ? "A gravar…" : "Registar Pagamento"}</span>
                 </button>
               </div>
 
@@ -2282,6 +2135,21 @@ export function QuotasView({
                 </div>
               )}
 
+              {confirmAction.requerMotivo && (
+                <label className="block space-y-1">
+                  <span className="text-[10px] font-extrabold text-zinc-700 uppercase tracking-wider">Motivo do estorno *</span>
+                  <textarea
+                    value={motivoAccao}
+                    onChange={(e) => setMotivoAccao(e.target.value)}
+                    rows={2}
+                    maxLength={300}
+                    className="w-full p-2 border border-zinc-300 rounded-lg text-xs font-medium focus:outline-none focus:ring-1 focus:ring-red-600"
+                    placeholder="Ex.: pagamento lançado em duplicado"
+                    id="modal-motivo-estorno"
+                  />
+                </label>
+              )}
+
               <p className="text-[10px] text-zinc-400 font-bold uppercase tracking-wider text-center pt-1">
                 Esta ação será auditada e registada no sistema.
               </p>
@@ -2291,18 +2159,22 @@ export function QuotasView({
             <div className="bg-zinc-50 px-5 py-3.5 border-t border-zinc-100 flex items-center justify-end gap-2">
               <button
                 type="button"
-                onClick={() => setConfirmAction(null)}
+                onClick={() => { setConfirmAction(null); setMotivoAccao(""); }}
                 className="px-3.5 py-2 bg-white border border-zinc-200 text-zinc-700 hover:bg-zinc-50 font-black uppercase text-[10px] tracking-wider rounded-md cursor-pointer transition-colors"
               >
                 Cancelar
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  confirmAction.onConfirm();
+                disabled={confirmAction.requerMotivo && motivoAccao.trim().length < 3}
+                onClick={async () => {
+                  const accao = confirmAction;
+                  const motivo = motivoAccao.trim();
                   setConfirmAction(null);
+                  setMotivoAccao("");
+                  await accao.onConfirm(motivo);
                 }}
-                className={`px-4 py-2 text-white font-black uppercase text-[10px] tracking-wider rounded-md cursor-pointer transition-colors shadow-xs ${
+                className={`px-4 py-2 text-white font-black uppercase text-[10px] tracking-wider rounded-md cursor-pointer transition-colors shadow-xs disabled:opacity-50 ${
                   confirmAction.type === "ESTORNAR" || confirmAction.type === "DELETE"
                     ? "bg-red-600 hover:bg-red-700"
                     : "bg-emerald-600 hover:bg-emerald-700"

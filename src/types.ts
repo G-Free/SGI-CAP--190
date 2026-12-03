@@ -27,6 +27,9 @@ export interface Militante {
   numeroEleitor?: string;
   localVotacao?: string;
   mesaVoto?: string;
+  consentimentoEm?: string; // ISO — Lei n.º 22/11
+  deletedAt?: string; // eliminação lógica (só visível ao Administrador)
+  motivoEliminacao?: string;
 }
 
 export interface QuotaPayment {
@@ -36,8 +39,10 @@ export interface QuotaPayment {
   mes: number; // 1 to 12
   ano: number;
   valor: number; // in AKZ (Kwanza)
-  pago: boolean;
+  pago: boolean; // true = estado PAGO; false = ESTORNADO
   dataPagamento?: string; // YYYY-MM-DD
+  estornadoEm?: string;
+  motivoEstorno?: string;
 }
 
 export interface MonthlyGrowth {
@@ -64,10 +69,38 @@ export type ActiveTab =
 export type UserRole = "Administrador" | "Tesoureiro" | "Secretário";
 
 export interface UserSession {
+  id: string;
   email: string;
   nome: string;
   role: UserRole;
 }
+
+export interface Beneficiario {
+  id: string;
+  nome: string;
+  percentagem: number;
+}
+
+export type EtapaAprovacao = "elaborado" | "verificado" | "aprovado" | "autorizado";
+
+export interface ApprovalDetail {
+  nome: string;
+  data: string; // YYYY-MM-DD
+  assinado: boolean;
+  assinadoPor?: string;
+}
+
+export interface MonthApproval {
+  elaborado?: ApprovalDetail;
+  verificado?: ApprovalDetail;
+  aprovado?: ApprovalDetail;
+  autorizado?: ApprovalDetail;
+  submetido?: boolean;
+  dataSubmissao?: string;
+}
+
+/** Chave "mes-ano", ex.: "3-2026". */
+export type ApprovalsMap = { [mesAno: string]: MonthApproval };
 
 export interface AppNotification {
   id: string;

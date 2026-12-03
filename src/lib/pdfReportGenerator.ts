@@ -4,6 +4,8 @@
  */
 
 import { jsPDF } from "jspdf";
+import { currentMonth, currentYear } from "./dates";
+import { mesesEmFalta, VALOR_QUOTA_PADRAO } from "./quotas";
 import { Militante, QuotaPayment } from "../types";
 
 export interface PDFExportOptions {
@@ -12,6 +14,8 @@ export interface PDFExportOptions {
   generoFilter: string;
   anoAdmissaoFilter: string;
   mesFilter: string;
+  /** Ano do exercício a que o relatório se refere. */
+  ano: number;
 }
 
 const MONTHS_FULL = [
@@ -32,7 +36,8 @@ export function generateReportPDF(
   payments: QuotaPayment[],
   options: PDFExportOptions
 ) {
-  const { activeReport, bairroFilter, generoFilter, anoAdmissaoFilter, mesFilter } = options;
+  const { activeReport, bairroFilter, generoFilter, anoAdmissaoFilter, mesFilter, ano } = options;
+  const mesReferencia = mesFilter === "Todos" ? (ano === currentYear() ? currentMonth() : 12) : parseInt(mesFilter, 10);
   const doc = new jsPDF({
     orientation: "portrait",
     unit: "mm",
@@ -48,8 +53,8 @@ export function generateReportPDF(
     if (generoFilter !== "Todos" && m.genero !== generoFilter) return false;
     if (anoAdmissaoFilter !== "Todos") {
       const year = m.dataAdmissao.split("-")[0];
-      if (anoAdmissaoFilter === "Antes de 2025") {
-        if (parseInt(year, 10) >= 2025) return false;
+      if (anoAdmissaoFilter === "ANTES") {
+        if (parseInt(year, 10) >= currentYear() - 1) return false;
       } else if (year !== anoAdmissaoFilter) {
         return false;
       }
@@ -68,7 +73,7 @@ export function generateReportPDF(
 
   // 2. Filter payments based on filtered militants
   const allowedMilitantIds = new Set(filteredMilitants.map(m => m.id));
-  let filteredPayments = payments.filter(p => allowedMilitantIds.has(p.militanteId));
+  let filteredPayments = payments.filter(p => allowedMilitantIds.has(p.militanteId) && p.ano === ano);
   if (mesFilter !== "Todos") {
     filteredPayments = filteredPayments.filter(p => p.mes === parseInt(mesFilter, 10));
   }
@@ -106,13 +111,13 @@ export function generateReportPDF(
   };
 
   // Debt map and report
+  // Dívida = meses exigíveis sem quota paga (calculada, não registada)
   const devedoresMap = new Map<string, { totalDivida: number; mesesDevidos: number[] }>();
-  filteredPayments.forEach(p => {
-    if (!p.pago) {
-      const current = devedoresMap.get(p.militanteId) || { totalDivida: 0, mesesDevidos: [] };
-      current.totalDivida += p.valor;
-      current.mesesDevidos.push(p.mes);
-      devedoresMap.set(p.militanteId, current);
+  filteredMilitants.forEach(m => {
+    const meses = mesesEmFalta(m, payments, ano, mesReferencia)
+      .filter(mes => mesFilter === "Todos" || mes === parseInt(mesFilter, 10));
+    if (meses.length > 0) {
+      devedoresMap.set(m.id, { totalDivida: meses.length * VALOR_QUOTA_PADRAO, mesesDevidos: meses });
     }
   });
 
@@ -176,12 +181,12 @@ export function generateReportPDF(
   
   let title = "";
   if (activeReport === "LISTA_GERAL") title = "RELATORIO DE LISTAGEM GERAL DE MILITANTES";
-  else if (activeReport === "BALANCO_FINANCEIRO") title = "BALANCO FINANCEIRO DE ARRECADACAO DE QUOTAS - 2026";
+  else if (activeReport === "BALANCO_FINANCEIRO") title = `BALANCO FINANCEIRO DE ARRECADACAO DE QUOTAS - ${ano}`;
   else if (activeReport === "MILITANTES_DIVIDA") title = "RELATORIO DE INCOMPATIBILIDADE E DIVIDAS DE QUOTAS";
   else if (activeReport === "BALANCO_SEMESTRAL") {
-    const endMonth = mesFilter === "Todos" ? 7 : parseInt(mesFilter, 10);
+    const endMonth = mesReferencia;
     const startMonth = Math.max(1, endMonth - 5);
-    title = `BALANCO SEMESTRAL DE QUOTAS (${MONTHS_FULL[startMonth - 1].toUpperCase()} A ${MONTHS_FULL[endMonth - 1].toUpperCase()} DE 2026)`;
+    title = `BALANCO SEMESTRAL DE QUOTAS (${MONTHS_FULL[startMonth - 1].toUpperCase()} A ${MONTHS_FULL[endMonth - 1].toUpperCase()} DE ${ano})`;
   }
   else title = "RELATORIO DE MOBILIZACAO: MEMBROS INACTIVOS E SUSPENSOS";
   
@@ -375,7 +380,7 @@ export function generateReportPDF(
       });
     }
   } else if (activeReport === "BALANCO_SEMESTRAL") {
-    const endMonth = mesFilter === "Todos" ? 7 : parseInt(mesFilter, 10);
+    const endMonth = mesReferencia;
     const startMonth = Math.max(1, endMonth - 5);
     
     const finalMonthsList: number[] = [];
@@ -384,7 +389,7 @@ export function generateReportPDF(
     }
 
     const semesterMonths = finalMonthsList.map(mNum => {
-      const pList = payments.filter(p => p.pago && p.mes === mNum && p.ano === 2026);
+      const pList = payments.filter(p => p.pago && p.mes === mNum && p.ano === ano);
       const totalAmount = pList.reduce((sum, p) => sum + p.valor, 0);
       return {
         mesNum: mNum,
@@ -402,7 +407,7 @@ export function generateReportPDF(
     doc.rect(14, startY, 182, 18, "F");
     doc.setFont("Helvetica", "bold");
     doc.setFontSize(8);
-    doc.text(`PERIODO SEMESTRAL DE REFERENCIA: ${MONTHS_FULL[startMonth - 1].toUpperCase()} A ${MONTHS_FULL[endMonth - 1].toUpperCase()} DE 2026`, 16, startY + 5);
+    doc.text(`PERIODO SEMESTRAL DE REFERENCIA: ${MONTHS_FULL[startMonth - 1].toUpperCase()} A ${MONTHS_FULL[endMonth - 1].toUpperCase()} DE ${ano}`, 16, startY + 5);
     doc.setFont("Helvetica", "normal");
     doc.text(`Total Arrecadado no Semestre: ${formatAKZ(semTotal)}`, 16, startY + 10);
     doc.text(`Volume de Contribuicoes: ${semCount} quotas pagas   |   Media Mensal: ${formatAKZ(Math.round(semTotal / semesterMonths.length))}`, 16, startY + 14);
@@ -660,7 +665,7 @@ export function generateReportPDF(
   doc.text("SECRETARIA PARA ADMINISTRACAO", 21, startY + 4);
   doc.text("COORDENADOR GERAL DO CAP-190", 121, startY + 4);
   
-  doc.save(`CAP190_Relatorio_${activeReport}_2026.pdf`);
+  doc.save(`CAP190_Relatorio_${activeReport}_${ano}.pdf`);
 }
 
 export function generateMonthlySharePDF(
@@ -876,7 +881,7 @@ export function generateMonthlySharePDF(
   doc.setTextColor(113, 113, 122);
   const elaboradoDataStr = appState.elaborado?.assinado 
     ? `Registado em: ${appState.elaborado.data.split("-").reverse().join("/")}`
-    : "Data: ____/____/2026   [ Carimbo Oficial ]";
+    : `Data: ____/____/${yearNum}   [ Carimbo Oficial ]`;
   doc.text(elaboradoDataStr, col1X + colWidth / 2, startY + 30.5, { align: "center" });
 
 
@@ -904,7 +909,7 @@ export function generateMonthlySharePDF(
   doc.setTextColor(113, 113, 122);
   const autorizadoDataStr = appState.autorizado?.assinado 
     ? `Registado em: ${appState.autorizado.data.split("-").reverse().join("/")}`
-    : "Data: ____/____/2026   [ Carimbo Oficial ]";
+    : `Data: ____/____/${yearNum}   [ Carimbo Oficial ]`;
   doc.text(autorizadoDataStr, col2X + colWidth / 2, startY + 30.5, { align: "center" });
 
   // Footer / Submit state details

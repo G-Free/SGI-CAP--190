@@ -27,14 +27,20 @@ import {
   FileText
 } from "lucide-react";
 import { Militante, MilitanteEstado, QuotaPayment } from "../types";
+import { useData } from "../data/DataProvider";
+import { mesesEmAtraso } from "../lib/quotas";
+import { currentYear, todayISO } from "../lib/dates";
+import { validarMilitante } from "../lib/validation";
+import { reduzirImagem } from "../lib/image";
+import { buildCsv, downloadCsv } from "../lib/csv";
 import { jsPDF } from "jspdf";
 
 interface MilitantesViewProps {
   militants: Militante[];
   payments?: QuotaPayment[];
-  onAddMilitante: (m: Omit<Militante, "id">) => void;
-  onUpdateMilitante: (m: Militante) => void;
-  onDeleteMilitante: (id: string) => void;
+  onAddMilitante: (m: Omit<Militante, "id">) => Promise<boolean>;
+  onUpdateMilitante: (m: Militante) => Promise<boolean>;
+  onDeleteMilitante: (id: string, motivo: string) => Promise<boolean>;
   onAddNotification?: (notif: { type: "success" | "info" | "warning" | "error"; title: string; message: string }) => void;
   userRole?: string;
 }
@@ -93,10 +99,29 @@ export function MilitantesView({
   const [electoralFilter, setElectoralFilter] = useState("Todos");
 
   // Voter registration campaign toggle
-  const [campanhaEleitoralActiva, setCampanhaEleitoralActiva] = useState(() => {
-    const saved = localStorage.getItem("mpla_campanha_activa");
-    return saved !== "false"; // default to true
-  });
+  const { campanhaActiva: campanhaEleitoralActiva, registarExportacao } = useData();
+
+  // Formulário: consentimento (Lei n.º 22/11), erros e estado de gravação
+  const [formConsentimento, setFormConsentimento] = useState(false);
+  const [formErros, setFormErros] = useState<string[]>([]);
+  const [aGravar, setAGravar] = useState(false);
+  const [fotoErro, setFotoErro] = useState<string | null>(null);
+
+  // Eliminação lógica com motivo
+  const [eliminarAlvo, setEliminarAlvo] = useState<Militante | null>(null);
+  const [motivoEliminacao, setMotivoEliminacao] = useState("");
+  const podeEliminar = userRole === "Administrador";
+  const anoActual = currentYear();
+
+  const carregarFoto = async (file: File | undefined) => {
+    if (!file) return;
+    setFotoErro(null);
+    try {
+      setFormFoto(await reduzirImagem(file));
+    } catch (err) {
+      setFotoErro(err instanceof Error ? err.message : "Imagem inválida.");
+    }
+  };
 
   // Email Simulator Modal States
   const [isEmailModalOpen, setIsEmailModalOpen] = useState(false);
@@ -105,41 +130,8 @@ export function MilitantesView({
   const [emailBody, setEmailBody] = useState("");
   const [isSendingEmail, setIsSendingEmail] = useState(false);
 
-  // Overdue month count checker helper (current month: June 2026, Year: 2026)
-  const getOverdueMonths = (m: Militante) => {
-    if (m.estado !== "Activo") return 0;
-    const currentYear = 2026;
-    const currentMonth = 6;
-    
-    const joinParts = m.dataAdmissao.split("-");
-    const joinYear = parseInt(joinParts[0], 10) || 2026;
-    const joinMonth = parseInt(joinParts[1], 10) || 1;
-    
-    let startYear = 2026;
-    let startMonth = 1;
-    
-    if (joinYear > startYear || (joinYear === startYear && joinMonth > startMonth)) {
-      startYear = joinYear;
-      startMonth = joinMonth;
-    }
-    
-    if (startYear > currentYear || (startYear === currentYear && startMonth > currentMonth)) {
-      return 0;
-    }
-    
-    const totalRequiredMonths = (currentYear - startYear) * 12 + (currentMonth - startMonth + 1);
-    
-    const paidMonthsCount = payments.filter(p => {
-      if (p.militanteId !== m.id || !p.pago) return false;
-      const pYear = p.ano;
-      const pMes = p.mes;
-      if (pYear < startYear || (pYear === startYear && pMes < startMonth)) return false;
-      if (pYear > currentYear || (pYear === currentYear && pMes > currentMonth)) return false;
-      return true;
-    }).length;
-    
-    return Math.max(0, totalRequiredMonths - paidMonthsCount);
-  };
+  // Meses de quota em falta até ao mês corrente
+  const getOverdueMonths = (m: Militante) => mesesEmAtraso(m, payments);
 
   const formatAKZ = (val: number) => {
     return new Intl.NumberFormat("pt-AO", { style: "currency", currency: "AOA", maximumFractionDigits: 0 })
@@ -199,8 +191,8 @@ export function MilitantesView({
     if (admissionYearFilter !== "Todos") {
       result = result.filter(m => {
         const year = m.dataAdmissao.split("-")[0];
-        if (admissionYearFilter === "Antes de 2025") {
-          return parseInt(year, 10) < 2025;
+        if (admissionYearFilter === "ANTES") {
+          return parseInt(year, 10) < anoActual - 1;
         }
         return year === admissionYearFilter;
       });
@@ -276,7 +268,7 @@ export function MilitantesView({
     setFormEstado("Activo");
     setFormTelefone("");
     setFormBairro("Ingombota");
-    setFormDataAdmissao(new Date().toISOString().split("T")[0]);
+    setFormDataAdmissao(todayISO());
     setFormEmail("");
     setFormCargo("Militantes");
     setFormProfissao("");
@@ -288,6 +280,9 @@ export function MilitantesView({
     setFormFoto("");
     setFormGenero("Masculino");
     setFormRegistoEleitoral("Pendente");
+    setFormConsentimento(false);
+    setFormErros([]);
+    setFotoErro(null);
     setIsModalOpen(true);
   };
 
@@ -311,72 +306,65 @@ export function MilitantesView({
     setFormFoto(m.foto || "");
     setFormGenero(m.genero || "Masculino");
     setFormRegistoEleitoral(m.registoEleitoral || "Pendente");
+    setFormConsentimento(true);
+    setFormErros([]);
+    setFotoErro(null);
     setIsModalOpen(true);
   };
 
   // Save / Update Handler
-  const handleSaveMilitante = (e: React.FormEvent) => {
+  const handleSaveMilitante = async (e: React.FormEvent) => {
     e.preventDefault();
-    
-    if (!formNome.trim() || !formNumeroCartao.trim() || !formTelefone.trim()) {
-      alert("Por favor, preencha todos os campos obrigatórios (Nome, Cartão e Telefone).");
-      return;
-    }
+    if (aGravar) return;
 
-    if (editingMilitante) {
-      // Edit
-      onUpdateMilitante({
-        ...editingMilitante,
-        nome: formNome,
-        numeroCartao: formNumeroCartao,
-        estado: formEstado,
-        telefone: formTelefone,
-        bairro: formBairro,
-        dataAdmissao: formDataAdmissao,
-        email: formEmail,
-        cargo: formCargo,
-        profissao: formProfissao || undefined,
-        anoInclusao: Number(formAnoInclusao) || undefined,
-        dataNascimento: formDataNascimento || undefined,
-        morada: formMorada || undefined,
-        setor: formSetor || undefined,
-        zona: formZona || undefined,
-        genero: formGenero,
-        foto: formFoto || undefined,
-        registoEleitoral: formRegistoEleitoral,
-      });
-    } else {
-      // Add
-      onAddMilitante({
-        nome: formNome,
-        numeroCartao: formNumeroCartao,
-        estado: formEstado,
-        telefone: formTelefone,
-        bairro: formBairro,
-        dataAdmissao: formDataAdmissao,
-        email: formEmail,
-        cargo: formCargo,
-        profissao: formProfissao || undefined,
-        anoInclusao: Number(formAnoInclusao) || undefined,
-        dataNascimento: formDataNascimento || undefined,
-        morada: formMorada || undefined,
-        setor: formSetor || undefined,
-        zona: formZona || undefined,
-        genero: formGenero,
-        foto: formFoto || undefined,
-        registoEleitoral: formRegistoEleitoral,
-      });
-    }
+    const dados: Omit<Militante, "id"> = {
+      nome: formNome.trim(),
+      numeroCartao: formNumeroCartao.trim(),
+      estado: formEstado,
+      telefone: formTelefone.trim(),
+      bairro: formBairro,
+      dataAdmissao: formDataAdmissao,
+      email: formEmail.trim() || undefined,
+      cargo: formCargo,
+      profissao: formProfissao || undefined,
+      anoInclusao: Number(formAnoInclusao) || undefined,
+      dataNascimento: formDataNascimento || undefined,
+      morada: formMorada || undefined,
+      setor: formSetor || undefined,
+      zona: formZona || undefined,
+      genero: formGenero,
+      foto: formFoto || undefined,
+      registoEleitoral: formRegistoEleitoral,
+    };
 
-    setIsModalOpen(false);
+    const erros = validarMilitante(dados, militants, editingMilitante?.id);
+    if (!editingMilitante && !formConsentimento) {
+      erros.push("Confirme que o militante deu consentimento para o tratamento dos seus dados pessoais.");
+    }
+    setFormErros(erros);
+    if (erros.length > 0) return;
+
+    setAGravar(true);
+    const ok = editingMilitante
+      ? await onUpdateMilitante({ ...editingMilitante, ...dados })
+      : await onAddMilitante({ ...dados, consentimentoEm: new Date().toISOString() });
+    setAGravar(false);
+    if (ok) setIsModalOpen(false);
   };
 
   const handleDelete = (id: string) => {
-    if (confirm("Tem certeza que deseja excluir este militante? Esta acção removerá permanentemente o registo.")) {
-      onDeleteMilitante(id);
-      if (selectedMilitante?.id === id) {
-        setSelectedMilitante(null);
-      }
+    const alvo = militants.find(m => m.id === id);
+    if (!alvo || !podeEliminar) return;
+    setMotivoEliminacao("");
+    setEliminarAlvo(alvo);
+  };
+
+  const confirmarEliminacao = async () => {
+    if (!eliminarAlvo || motivoEliminacao.trim().length < 3) return;
+    const ok = await onDeleteMilitante(eliminarAlvo.id, motivoEliminacao.trim());
+    if (ok) {
+      if (selectedMilitante?.id === eliminarAlvo.id) setSelectedMilitante(null);
+      setEliminarAlvo(null);
     }
   };
 
@@ -461,6 +449,7 @@ export function MilitantesView({
     
     // Save PDF
     doc.save(`CAP190_Lista_Militantes_${dateStr.replace(/\//g, "-")}.pdf`);
+    void registarExportacao("militantes_pdf", filteredMilitants.length);
   };
 
   const handleExportCSV = () => {
@@ -483,35 +472,25 @@ export function MilitantesView({
 
     const rows = filteredMilitants.map(m => [
       m.numeroCartao,
-      `"${m.nome.replace(/"/g, '""')}"`,
-      `"${(m.cargo || "Membro").replace(/"/g, '""')}"`,
+      m.nome,
+      m.cargo || "Membro",
       m.estado,
-      `"${(m.bairro || "").replace(/"/g, '""')}"`,
+      m.bairro || "",
       m.telefone,
       m.email || "",
       m.dataAdmissao,
-      `"${(m.profissao || "").replace(/"/g, '""')}"`,
-      m.anoInclusao || "",
+      m.profissao || "",
+      m.anoInclusao ?? "",
       m.dataNascimento || "",
-      `"${(m.setor || "").replace(/"/g, '""')}"`,
-      `"${(m.zona || "").replace(/"/g, '""')}"`,
-      `"${(m.morada || "").replace(/"/g, '""')}"`
+      m.setor || "",
+      m.zona || "",
+      m.morada || ""
     ]);
 
-    const csvContent = [
-      headers.join(";"),
-      ...rows.map(row => row.join(";"))
-    ].join("\n");
-
-    const blob = new Blob(["\ufeff" + csvContent], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.setAttribute("href", url);
-    link.setAttribute("download", `militantes_cap190_${new Date().toISOString().split("T")[0]}.csv`);
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
+    downloadCsv(`militantes_cap190_${todayISO()}.csv`, buildCsv(headers, rows));
+    void registarExportacao("militantes_csv", rows.length);
   };
+
 
   const criticalOverdueCount = useMemo(() => {
     return militants.filter(m => m.estado === "Activo" && getOverdueMonths(m) > 3).length;
@@ -861,9 +840,9 @@ Comissão Executiva do CAP-190`);
               id="admission-year-filter-select"
             >
               <option value="Todos">Todos os Anos</option>
-              <option value="2026">2026</option>
-              <option value="2025">2025</option>
-              <option value="Antes de 2025">Antes de 2025</option>
+              <option value={String(anoActual)}>{anoActual}</option>
+              <option value={String(anoActual - 1)}>{anoActual - 1}</option>
+              <option value="ANTES">Antes de {anoActual - 1}</option>
             </select>
           </div>
 
@@ -1111,14 +1090,14 @@ Comissão Executiva do CAP-190`);
                               >
                                 <Edit className="w-3.5 h-3.5" />
                               </button>
-                              <button
+                              {podeEliminar && <button
                                 onClick={() => handleDelete(m.id)}
                                 className="p-1 text-zinc-500 hover:text-red-600 bg-zinc-50 hover:bg-red-50 border border-zinc-200 rounded cursor-pointer transition-colors"
                                 title="Excluir Registo"
                                 id={`delete-btn-${m.id}`}
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
-                              </button>
+                              </button>}
                             </>
                           )}
                         </div>
@@ -1296,7 +1275,7 @@ Comissão Executiva do CAP-190`);
               {/* Voter Campaign Information (Impacto Temporário) */}
               <div className="bg-zinc-50 border border-zinc-200/60 rounded-lg p-3.5 space-y-2 text-xs">
                 <div className="flex items-center justify-between">
-                  <span className="text-[10px] text-zinc-400 uppercase tracking-wide font-extrabold">Recenseamento Eleitoral 2026</span>
+                  <span className="text-[10px] text-zinc-400 uppercase tracking-wide font-extrabold">Recenseamento Eleitoral {anoActual}</span>
                   <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[9px] font-black uppercase tracking-wider ${
                     selectedMilitante.registoEleitoral === "Registado"
                       ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
@@ -1346,13 +1325,13 @@ Comissão Executiva do CAP-190`);
                 >
                   Editar Registo
                 </button>
-                <button
+                {podeEliminar && <button
                   onClick={() => handleDelete(selectedMilitante.id)}
                   className="px-3.5 py-1.5 bg-red-50 text-red-600 hover:bg-red-100 rounded-lg text-xs font-black cursor-pointer transition-colors"
                   id="detail-delete-shortcut"
                 >
-                  Excluir
-                </button>
+                  Eliminar
+                </button>}
               </div>
             </div>
           </div>
@@ -1394,14 +1373,7 @@ Comissão Executiva do CAP-190`);
                       onDrop={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        const file = e.dataTransfer.files?.[0];
-                        if (file && file.type.startsWith("image/")) {
-                          const reader = new FileReader();
-                          reader.onloadend = () => {
-                            setFormFoto(reader.result as string);
-                          };
-                          reader.readAsDataURL(file);
-                        }
+                        void carregarFoto(e.dataTransfer.files?.[0]);
                       }}
                     >
                       {formFoto ? (
@@ -1420,17 +1392,11 @@ Comissão Executiva do CAP-190`);
                         <label className="cursor-pointer flex flex-col items-center justify-center w-full h-full hover:bg-zinc-100/50 transition-colors">
                           <input
                             type="file"
-                            accept="image/*"
+                            accept="image/jpeg,image/png,image/webp"
                             className="hidden"
                             onChange={(e) => {
-                              const file = e.target.files?.[0];
-                              if (file) {
-                                const reader = new FileReader();
-                                reader.onloadend = () => {
-                                  setFormFoto(reader.result as string);
-                                };
-                                reader.readAsDataURL(file);
-                              }
+                              void carregarFoto(e.target.files?.[0]);
+                              e.target.value = "";
                             }}
                           />
                           <Plus className="w-5 h-5 text-zinc-400 group-hover:text-red-600 transition-colors" />
@@ -1444,8 +1410,9 @@ Comissão Executiva do CAP-190`);
                         Arraste ou clique no círculo para carregar a foto do camarada.
                       </p>
                       <p className="text-[9px] font-medium text-zinc-400 leading-tight">
-                        Formatos suportados: PNG, JPG ou WEBP. Tamanho recomendado: Quadrado (1:1).
+                        Formatos suportados: PNG, JPG ou WEBP (máx. 8 MB). A foto é reduzida para 256 px antes de ser guardada.
                       </p>
+                      {fotoErro && <p className="text-[9px] font-black text-red-600">{fotoErro}</p>}
                       {formFoto && (
                         <button
                           type="button"
@@ -1691,6 +1658,28 @@ Comissão Executiva do CAP-190`);
 
               </div>
 
+              {/* Consentimento (Lei n.º 22/11) */}
+              {!editingMilitante && (
+                <label className="flex items-start gap-2 p-3 rounded-lg border border-zinc-200 bg-zinc-50 cursor-pointer" id="consentimento-field">
+                  <input
+                    type="checkbox"
+                    checked={formConsentimento}
+                    onChange={(e) => setFormConsentimento(e.target.checked)}
+                    className="mt-0.5 accent-red-700"
+                  />
+                  <span className="text-[11px] font-bold text-zinc-700 leading-snug">
+                    Confirmo que o militante foi informado e deu consentimento para o tratamento dos seus dados pessoais
+                    pelo CAP-190, nos termos da Lei n.º 22/11 (Protecção de Dados Pessoais). *
+                  </span>
+                </label>
+              )}
+
+              {formErros.length > 0 && (
+                <ul className="p-3 rounded-lg border border-red-200 bg-red-50 text-red-800 text-[11px] font-bold list-disc pl-6 space-y-0.5" role="alert" id="form-errors">
+                  {formErros.map(err => <li key={err}>{err}</li>)}
+                </ul>
+              )}
+
               {/* Form Actions */}
               <div className="pt-4 border-t border-zinc-100 flex items-center justify-end gap-2" id="form-actions">
                 <button
@@ -1703,11 +1692,12 @@ Comissão Executiva do CAP-190`);
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 bg-red-700 hover:bg-red-800 text-white rounded-lg font-black shadow-sm transition-colors cursor-pointer flex items-center gap-1"
+                  disabled={aGravar}
+                  className="px-5 py-2 bg-red-700 hover:bg-red-800 disabled:opacity-50 text-white rounded-lg font-black shadow-sm transition-colors cursor-pointer flex items-center gap-1"
                   id="save-militante-submit"
                 >
                   <Check className="w-4 h-4 text-yellow-400" />
-                  <span>Salvar Registo</span>
+                  <span>{aGravar ? "A gravar…" : "Salvar Registo"}</span>
                 </button>
               </div>
             </form>
@@ -1890,6 +1880,40 @@ Comissão Executiva do CAP-190`);
         </div>
       )}
 
+      {/* Eliminação lógica com motivo (apenas Administrador) */}
+      {eliminarAlvo && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" id="modal-eliminar-militante">
+          <div className="bg-white rounded-xl shadow-2xl max-w-md w-full p-6 space-y-4 text-xs">
+            <div className="flex items-center gap-2 text-red-700">
+              <AlertTriangle className="w-5 h-5" />
+              <h3 className="text-sm font-black uppercase">Eliminar militante</h3>
+            </div>
+            <p className="font-bold text-zinc-700">
+              {eliminarAlvo.nome} ({eliminarAlvo.numeroCartao}) deixará de aparecer nas listas. O histórico de quotas é
+              preservado e a operação fica registada na auditoria.
+            </p>
+            <label className="block space-y-1">
+              <span className="font-extrabold text-zinc-700">Motivo da eliminação *</span>
+              <textarea
+                value={motivoEliminacao}
+                onChange={(e) => setMotivoEliminacao(e.target.value)}
+                rows={3}
+                maxLength={500}
+                className="w-full p-2 border border-zinc-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-red-600"
+                placeholder="Ex.: pedido de desvinculação do próprio militante"
+              />
+            </label>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setEliminarAlvo(null)}
+                className="px-4 py-2 bg-zinc-100 hover:bg-zinc-200 rounded-lg font-black cursor-pointer">Cancelar</button>
+              <button type="button" onClick={() => void confirmarEliminacao()} disabled={motivoEliminacao.trim().length < 3}
+                className="px-4 py-2 bg-red-700 hover:bg-red-800 disabled:opacity-50 text-white rounded-lg font-black cursor-pointer">
+                Eliminar
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
