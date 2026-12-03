@@ -208,5 +208,31 @@ select testes.esperar_erro($q$select public.definir_perfil(auth.uid(), 'Secretá
 select public.definir_perfil(:'novo', 'Secretário', true);
 select testes.afirmar((select role from public.profiles where id = :'novo') = 'Secretário', 'admin atribui perfis');
 
+-- ---------------------------------------------------------------------------
+-- 9. Gestão de utilizadores
+-- ---------------------------------------------------------------------------
+reset role;
+insert into auth.mfa_factors (user_id, status) values (:'admin', 'verified');
+update public.profiles set deve_alterar_password = true where id = :'sec';
+set role authenticated;
+
+select testes.como(:'admin', 'aal2');
+select testes.afirmar(public.e_administrador(), 'e_administrador() verdadeiro para admin com MFA');
+select testes.afirmar((select count(*) from public.listar_utilizadores()) = 4, 'admin lista todos os utilizadores');
+select testes.afirmar((select mfa_activo from public.listar_utilizadores() where email = 'admin@teste.ao'), 'listagem indica MFA activo');
+select public.definir_nome_utilizador(:'tes', 'Tesoureira Renomeada');
+select testes.afirmar((select nome from public.profiles where id = :'tes') = 'Tesoureira Renomeada', 'admin corrige nomes');
+
+select testes.como(:'admin', 'aal1');
+select testes.afirmar(not public.e_administrador(), 'e_administrador() falso sem 2.º factor');
+
+select testes.como(:'sec');
+select testes.esperar_erro($q$select * from public.listar_utilizadores()$q$, 'secretário não lista utilizadores');
+select testes.esperar_erro($q$select public.definir_nome_utilizador(auth.uid(), 'Outro')$q$, 'secretário não altera nomes');
+select testes.afirmar((select deve_alterar_password from public.profiles where id = auth.uid()), 'conta nova obrigada a trocar password');
+select public.password_alterada();
+select testes.afirmar(not (select deve_alterar_password from public.profiles where id = auth.uid()), 'utilizador confirma troca de password');
+select testes.esperar_erro($q$update public.profiles set deve_alterar_password = false$q$, 'flag não é editável directamente');
+
 reset role;
 \echo 'Todos os testes de segurança da base de dados passaram.'

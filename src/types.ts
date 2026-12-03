@@ -64,7 +64,9 @@ export type ActiveTab =
   | "CRESCIMENTO" 
   | "RELATORIOS" 
   | "INSTRUCOES"
-  | "PLANEAMENTO";
+  | "PLANEAMENTO"
+  | "UTILIZADORES"
+  | "AUDITORIA";
 
 export type UserRole = "Administrador" | "Tesoureiro" | "Secretário";
 
@@ -73,6 +75,31 @@ export interface UserSession {
   email: string;
   nome: string;
   role: UserRole;
+}
+
+/** Linha devolvida por public.listar_utilizadores() (só Administrador). */
+export interface UtilizadorGestao {
+  id: string;
+  nome: string;
+  email: string;
+  role: UserRole | null;
+  activo: boolean;
+  deve_alterar_password: boolean;
+  criado_em: string;
+  ultimo_acesso: string | null;
+  mfa_activo: boolean;
+}
+
+/** Linha de public.audit_log. */
+export interface RegistoAuditoria {
+  id: number;
+  ocorrido_em: string;
+  utilizador: string | null;
+  tabela: string;
+  operacao: string;
+  registo_id: string | null;
+  dados_antes: Record<string, unknown> | null;
+  dados_depois: Record<string, unknown> | null;
 }
 
 export interface Beneficiario {

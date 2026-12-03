@@ -14,7 +14,14 @@ grant usage on schema public to anon, authenticated;
 create table if not exists auth.users (
   id uuid primary key,
   email text,
-  raw_user_meta_data jsonb default '{}'::jsonb
+  raw_user_meta_data jsonb default '{}'::jsonb,
+  last_sign_in_at timestamptz
+);
+
+create table if not exists auth.mfa_factors (
+  id uuid primary key default gen_random_uuid(),
+  user_id uuid not null references auth.users (id) on delete cascade,
+  status text not null default 'unverified'
 );
 
 create or replace function auth.uid() returns uuid language sql stable as $$

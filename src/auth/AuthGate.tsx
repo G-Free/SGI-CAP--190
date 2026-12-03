@@ -11,6 +11,7 @@ import { ShieldAlert, ShieldCheck, KeyRound, LogOut } from "lucide-react";
 import { supabase, mensagemErro } from "../lib/supabase";
 import { LoginScreen } from "../components/LoginScreen";
 import type { UserRole, UserSession } from "../types";
+import { PASSWORD_MIN, validarNovaPassword } from "../lib/validation";
 
 const INACTIVIDADE_MS = 30 * 60 * 1000; // 30 minutos
 
@@ -21,6 +22,7 @@ type Estado =
   | { tipo: "sem-perfil"; email: string }
   | { tipo: "mfa-registo"; user: UserSession }
   | { tipo: "mfa-desafio"; user: UserSession; factorId: string }
+  | { tipo: "troca-obrigatoria"; user: UserSession }
   | { tipo: "pronto"; user: UserSession };
 
 interface Props {
@@ -41,7 +43,7 @@ export function AuthGate({ theme, onToggleTheme, children }: Props) {
     }
     const { data: perfil, error } = await supabase
       .from("profiles")
-      .select("id,nome,email,role,activo")
+      .select("id,nome,email,role,activo,deve_alterar_password")
       .eq("id", session.user.id)
       .maybeSingle();
     if (error || !perfil || !perfil.role || !perfil.activo) {
@@ -55,6 +57,11 @@ export function AuthGate({ theme, onToggleTheme, children }: Props) {
       const { data: factors } = await supabase.auth.mfa.listFactors();
       const totp = factors?.totp?.find(f => f.status === "verified");
       setEstado(totp ? { tipo: "mfa-desafio", user, factorId: totp.id } : { tipo: "mfa-registo", user });
+      return;
+    }
+    // Conta criada pelo Administrador com password temporária: trocar antes de entrar.
+    if (perfil.deve_alterar_password) {
+      setEstado({ tipo: "troca-obrigatoria", user });
       return;
     }
     setEstado({ tipo: "pronto", user });
@@ -132,6 +139,19 @@ export function AuthGate({ theme, onToggleTheme, children }: Props) {
       return <RegistoMfa user={estado.user} onConcluido={() => void supabase.auth.getSession().then(({ data }) => avaliarSessao(data.session))} onSair={logout} />;
     case "mfa-desafio":
       return <DesafioMfa factorId={estado.factorId} onConcluido={() => void supabase.auth.getSession().then(({ data }) => avaliarSessao(data.session))} onSair={logout} />;
+    case "troca-obrigatoria":
+      return (
+        <NovaPassword
+          titulo="Defina a sua password"
+          explicacao="A sua conta foi criada com uma password temporária. Escolha agora uma password pessoal."
+          onSair={logout}
+          onConcluido={async () => {
+            await supabase.rpc("password_alterada");
+            const { data } = await supabase.auth.getSession();
+            await avaliarSessao(data.session);
+          }}
+        />
+      );
     case "pronto":
       return <>{children(estado.user, logout)}</>;
   }
@@ -263,33 +283,88 @@ function DesafioMfa({ factorId, onConcluido, onSair }: { factorId: string; onCon
   );
 }
 
-export const PASSWORD_MIN = 12;
-
-function NovaPassword({ onConcluido }: { onConcluido: () => void }) {
+function NovaPassword({ onConcluido, onSair, titulo = "Definir nova password", explicacao }: {
+  onConcluido: () => void | Promise<void>;
+  onSair?: () => void;
+  titulo?: string;
+  explicacao?: string;
+}) {
   const [p1, setP1] = useState("");
   const [p2, setP2] = useState("");
   const [erro, setErro] = useState<string | null>(null);
+  const [aGravar, setAGravar] = useState(false);
 
   const guardar = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (p1.length < PASSWORD_MIN) { setErro(`A password deve ter pelo menos ${PASSWORD_MIN} caracteres.`); return; }
-    if (p1 !== p2) { setErro("As passwords não coincidem."); return; }
+    const invalida = validarNovaPassword(p1, p2);
+    if (invalida) { setErro(invalida); return; }
+    setAGravar(true);
     const { error } = await supabase.auth.updateUser({ password: p1 });
-    if (error) { setErro(mensagemErro(error)); return; }
-    onConcluido();
+    setAGravar(false);
+    if (error) {
+      setErro(/same|different/i.test(error.message) ? "A nova password tem de ser diferente da anterior." : mensagemErro(error));
+      return;
+    }
+    await onConcluido();
   };
 
   const campo = "w-full rounded-lg py-2.5 px-4 text-xs font-bold bg-zinc-950 border border-zinc-700 text-white focus:border-red-600 outline-hidden";
   return (
     <Ecra>
       <KeyRound className="w-8 h-8 text-[#F9D71C]" />
-      <h2 className="text-lg font-black text-white uppercase">Definir nova password</h2>
-      <form onSubmit={guardar} className="w-full space-y-3">
-        <input type="password" autoComplete="new-password" placeholder={`Nova password (mín. ${PASSWORD_MIN} caracteres)`} value={p1} onChange={e => setP1(e.target.value)} className={campo} />
-        <input type="password" autoComplete="new-password" placeholder="Repetir password" value={p2} onChange={e => setP2(e.target.value)} className={campo} />
-        <button className="w-full bg-red-700 hover:bg-red-800 text-white font-black text-xs uppercase py-3 rounded-lg cursor-pointer">Guardar</button>
+      <h2 className="text-lg font-black text-white uppercase">{titulo}</h2>
+      {explicacao && <p className="text-xs text-zinc-400">{explicacao}</p>}
+      <form onSubmit={guardar} className="w-full space-y-3" id="form-nova-password">
+        <input type="password" autoComplete="new-password" placeholder={`Nova password (mín. ${PASSWORD_MIN} caracteres)`} value={p1} onChange={e => setP1(e.target.value)} className={campo} id="nova-password-1" />
+        <input type="password" autoComplete="new-password" placeholder="Repetir password" value={p2} onChange={e => setP2(e.target.value)} className={campo} id="nova-password-2" />
+        <button disabled={aGravar} className="w-full bg-red-700 hover:bg-red-800 disabled:opacity-50 text-white font-black text-xs uppercase py-3 rounded-lg cursor-pointer">
+          {aGravar ? "A guardar…" : "Guardar"}
+        </button>
       </form>
-      {erro && <p className="text-xs font-bold text-red-400">{erro}</p>}
+      {erro && <p className="text-xs font-bold text-red-400" role="alert">{erro}</p>}
+      {onSair && <BotaoSair onClick={onSair} />}
     </Ecra>
+  );
+}
+
+/** Janela «Alterar password» para utilizadores com sessão iniciada. */
+export function AlterarPasswordModal({ onFechar, onAlterada }: { onFechar: () => void; onAlterada: () => void }) {
+  const [p1, setP1] = useState("");
+  const [p2, setP2] = useState("");
+  const [erro, setErro] = useState<string | null>(null);
+  const [aGravar, setAGravar] = useState(false);
+
+  const guardar = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const invalida = validarNovaPassword(p1, p2);
+    if (invalida) { setErro(invalida); return; }
+    setAGravar(true);
+    const { error } = await supabase.auth.updateUser({ password: p1 });
+    setAGravar(false);
+    if (error) {
+      setErro(/same|different/i.test(error.message) ? "A nova password tem de ser diferente da anterior." : mensagemErro(error));
+      return;
+    }
+    await supabase.rpc("password_alterada");
+    onAlterada();
+  };
+
+  const campo = "w-full px-3 py-2 text-xs font-bold border border-zinc-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-red-600";
+  return (
+    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" id="modal-alterar-password">
+      <form onSubmit={guardar} className="bg-white rounded-xl shadow-2xl max-w-sm w-full p-6 space-y-3 text-xs">
+        <h3 className="text-sm font-black uppercase text-zinc-900 flex items-center gap-2"><KeyRound className="w-4 h-4 text-red-700" /> Alterar password</h3>
+        <p className="text-zinc-500 font-bold">Mínimo {PASSWORD_MIN} caracteres, com maiúsculas, minúsculas, números e um símbolo.</p>
+        <input type="password" autoComplete="new-password" placeholder="Nova password" value={p1} onChange={e => setP1(e.target.value)} className={campo} />
+        <input type="password" autoComplete="new-password" placeholder="Repetir password" value={p2} onChange={e => setP2(e.target.value)} className={campo} />
+        {erro && <p className="text-red-700 font-bold" role="alert">{erro}</p>}
+        <div className="flex justify-end gap-2 pt-2">
+          <button type="button" onClick={onFechar} className="px-4 py-2 bg-zinc-100 hover:bg-zinc-200 rounded-lg font-black cursor-pointer">Cancelar</button>
+          <button disabled={aGravar} className="px-4 py-2 bg-red-700 hover:bg-red-800 disabled:opacity-50 text-white rounded-lg font-black cursor-pointer">
+            {aGravar ? "A guardar…" : "Guardar"}
+          </button>
+        </div>
+      </form>
+    </div>
   );
 }

@@ -6,7 +6,7 @@
 import React, { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { Header } from "./components/Header";
 import { Sidebar } from "./components/Sidebar";
-import { AuthGate } from "./auth/AuthGate";
+import { AuthGate, AlterarPasswordModal } from "./auth/AuthGate";
 import { DataProvider, useData, type NovaQuotaInput } from "./data/DataProvider";
 import { supabaseConfigured } from "./lib/supabase";
 import { MONTHS_FULL } from "./lib/dates";
@@ -22,6 +22,8 @@ const CrescimentoView = lazy(() => import("./components/CrescimentoView").then(m
 const RelatoriosView = lazy(() => import("./components/RelatoriosView").then(m => ({ default: m.RelatoriosView })));
 const InstrucoesView = lazy(() => import("./components/InstrucoesView").then(m => ({ default: m.InstrucoesView })));
 const PlaneamentoView = lazy(() => import("./components/PlaneamentoView").then(m => ({ default: m.PlaneamentoView })));
+const UtilizadoresView = lazy(() => import("./components/utilizadores/UtilizadoresView").then(m => ({ default: m.UtilizadoresView })));
+const AuditoriaView = lazy(() => import("./components/auditoria/AuditoriaView").then(m => ({ default: m.AuditoriaView })));
 
 type NotifType = AppNotification["type"];
 
@@ -118,6 +120,7 @@ interface WorkspaceProps {
 function Workspace({ user, logout, theme, toggleTheme, notifications, setNotifications, addNotification }: WorkspaceProps) {
   const data = useData();
   const [activeTab, setActiveTab] = useState<ActiveTab>("DASHBOARD");
+  const [alterarPassword, setAlterarPassword] = useState(false);
   const permitidas = TABS_POR_PERFIL[user.role];
   const tab = permitidas.includes(activeTab) ? activeTab : "DASHBOARD";
   const notif = (n: { type: NotifType; title: string; message: string }) => addNotification(n.type, n.title, n.message);
@@ -186,6 +189,7 @@ function Workspace({ user, logout, theme, toggleTheme, notifications, setNotific
       <Header
         userSession={user}
         onLogout={() => void logout()}
+        onChangePassword={() => setAlterarPassword(true)}
         notifications={notifications}
         onMarkAllAsRead={() => setNotifications(prev => prev.map(n => ({ ...n, read: true })))}
         onClearNotifications={() => setNotifications([])}
@@ -242,10 +246,22 @@ function Workspace({ user, logout, theme, toggleTheme, notifications, setNotific
             {tab === "PLANEAMENTO" && (
               <PlaneamentoView userSession={user} militants={data.militants} onAddNotification={notif} />
             )}
+            {tab === "UTILIZADORES" && <UtilizadoresView userSession={user} onAddNotification={notif} />}
+            {tab === "AUDITORIA" && <AuditoriaView />}
             {tab === "INSTRUCOES" && <InstrucoesView />}
           </Suspense>
         </main>
       </div>
+
+      {alterarPassword && (
+        <AlterarPasswordModal
+          onFechar={() => setAlterarPassword(false)}
+          onAlterada={() => {
+            setAlterarPassword(false);
+            addNotification("success", "Password alterada", "A sua nova password já está em uso.");
+          }}
+        />
+      )}
     </div>
   );
 }

@@ -50,3 +50,15 @@ export function validarQuotas(lote: NovaQuota[], existentes: QuotaPayment[], hoj
   }
   return Array.from(new Set(erros));
 }
+
+export const PASSWORD_MIN = 12;
+
+/** Regras mínimas de password (espelham as definições recomendadas do Supabase). */
+export function validarNovaPassword(p1: string, p2: string): string | null {
+  if (p1.length < PASSWORD_MIN) return `A password deve ter pelo menos ${PASSWORD_MIN} caracteres.`;
+  if (!/[a-z]/.test(p1) || !/[A-Z]/.test(p1) || !/[0-9]/.test(p1) || !/[^A-Za-z0-9]/.test(p1)) {
+    return "Use maiúsculas, minúsculas, números e pelo menos um símbolo.";
+  }
+  if (p1 !== p2) return "As passwords não coincidem.";
+  return null;
+}

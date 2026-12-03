@@ -20,7 +20,7 @@ Em **Authentication → Providers / Settings**:
 | Email provider | Ligado; *Confirm email* ligado |
 | Minimum password length | 12 |
 | Password requirements | Letras, números e símbolos |
-| Leaked password protection | Ligado (se o plano permitir) |
+| Leaked password protection | Ligado (requer plano Pro) |
 | Multi-Factor Authentication → TOTP | Ligado |
 | Rate limits | Manter os valores por omissão ou mais restritivos |
 
@@ -29,25 +29,48 @@ Em **Authentication → URL Configuration**:
 - *Site URL*: o endereço público da aplicação (ex.: `https://sgi.cap190.ao`).
 - *Redirect URLs*: o mesmo endereço (usado na recuperação de password).
 
-## 3. Criar o primeiro Administrador
+## 3. Utilizadores
 
-1. **Authentication → Users → Add user → Create new user** (email + password temporária) ou *Send invitation*.
-   - Em *User Metadata* pode indicar `{"nome": "Nome Completo"}`.
-2. O perfil é criado automaticamente **sem acesso**. No **SQL Editor**, atribua o perfil:
+### Edge Function
 
-   ```sql
-   update public.profiles set role = 'Administrador' where email = 'admin@exemplo.ao';
-   ```
+A criação de contas e a reposição de password/2.º factor usam a Edge Function `gerir-utilizadores`
+(precisa da chave `service_role`, que nunca chega ao navegador):
 
-3. Ao entrar pela primeira vez, a aplicação pede o registo do 2.º factor (aplicação autenticadora).
-
-Os restantes utilizadores são criados da mesma forma. O Administrador atribui-lhes o perfil com:
-
-```sql
-select public.definir_perfil('<uuid do utilizador>', 'Tesoureiro', true);   -- ou 'Secretário'
+```bash
+supabase functions deploy gerir-utilizadores --project-ref <ref>
 ```
 
-Para desactivar alguém, use `false` no último argumento. Isto corta o acesso de imediato.
+### Primeiro Administrador
+
+1. **Authentication → Users → Add user → Create new user** (email + password temporária).
+   Em *User Metadata* pode indicar `{"nome": "Nome Completo"}`.
+2. O perfil é criado **sem acesso**. No **SQL Editor**:
+
+   ```sql
+   update public.profiles
+      set role = 'Administrador', deve_alterar_password = true
+    where email = 'admin@exemplo.ao';
+   ```
+
+3. No primeiro acesso, a aplicação pede o registo do 2.º factor e uma password pessoal.
+
+### Restantes utilizadores
+
+No módulo **Utilizadores e Permissões** (menu do Administrador):
+
+- **Novo Utilizador**: cria a conta e mostra uma password temporária **uma única vez**. A pessoa define a sua
+  password no primeiro acesso; Administrador e Tesoureiro activam também o 2.º factor.
+- **Perfil / Estado**: muda o perfil ou desactiva a conta (corta o acesso de imediato).
+- **Password / 2.º factor**: repõe a password (nova temporária) ou o 2.º factor (ex.: telemóvel perdido).
+- **Matriz de permissões**: o que cada perfil pode fazer.
+
+Todas estas acções ficam no módulo **Auditoria**.
+
+### Email
+
+O servidor de email incluído no Supabase só entrega mensagens a membros da equipa da organização e tem limites
+horários baixos. Enquanto não configurar um SMTP próprio (Authentication → Emails → SMTP Settings), a
+recuperação de password por email pode não chegar: use **Repor password** no módulo de utilizadores.
 
 ## 4. Variáveis de ambiente
 

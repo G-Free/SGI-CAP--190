@@ -16,7 +16,9 @@ import {
   Menu,
   ChevronLeft,
   ChevronRight,
-  Calendar
+  Calendar,
+  UserCog,
+  ScrollText
 } from "lucide-react";
 import { ActiveTab, UserRole } from "../types";
 import { TABS_POR_PERFIL } from "../lib/permissoes";
@@ -50,6 +52,8 @@ export function Sidebar({ activeTab, setActiveTab, userRole = "Administrador" }:
     { id: "CRESCIMENTO" as ActiveTab, label: "CRESCIMENTO", icon: TrendingUp },
     { id: "PLANEAMENTO" as ActiveTab, label: "ACTIVIDADES", icon: Calendar },
     { id: "RELATORIOS" as ActiveTab, label: "RELATÓRIOS", icon: FileText },
+    { id: "UTILIZADORES" as ActiveTab, label: "UTILIZADORES", icon: UserCog },
+    { id: "AUDITORIA" as ActiveTab, label: "AUDITORIA", icon: ScrollText },
     { id: "INSTRUCOES" as ActiveTab, label: "INSTRUÇÕES", icon: HelpCircle },
   ].filter(item => TABS_POR_PERFIL[(userRole as UserRole)]?.includes(item.id) ?? false);
 

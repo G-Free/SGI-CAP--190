@@ -5,13 +5,14 @@
 
 import React, { useState } from "react";
 import { UserSession, AppNotification } from "../types";
-import { LogOut, User, Bell, CheckCheck, Trash2, Sun, Moon } from "lucide-react";
+import { LogOut, User, Bell, CheckCheck, Trash2, Sun, Moon, KeyRound } from "lucide-react";
 import angolaFlagImage from "../image/images.png";
 import mplaCrestImage from "../image/MPLA(logo).png";
 
 interface HeaderProps {
   userSession?: UserSession;
   onLogout?: () => void;
+  onChangePassword?: () => void;
   notifications?: AppNotification[];
   onMarkAllAsRead?: () => void;
   onClearNotifications?: () => void;
@@ -115,6 +116,7 @@ export function Cap190BrandLogo({ className = "" }: { className?: string }) {
 export function Header({ 
   userSession, 
   onLogout, 
+  onChangePassword,
   notifications = [], 
   onMarkAllAsRead, 
   onClearNotifications,
@@ -290,6 +292,17 @@ export function Header({
                     <span className="text-[9px] font-black text-zinc-800 block truncate uppercase">{userSession.nome}</span>
                     <span className="text-[7px] font-black text-[#C8102E] uppercase tracking-wider block mt-0.5 truncate">{userSession.role}</span>
                   </div>
+                  {onChangePassword && (
+                    <button
+                      onClick={onChangePassword}
+                      className="hover:bg-rose-50 text-zinc-400 hover:text-[#C8102E] p-1 rounded transition-colors cursor-pointer shrink-0"
+                      title="Alterar Password"
+                      aria-label="Alterar password"
+                      id="header-change-password-btn"
+                    >
+                      <KeyRound className="w-3 h-3" />
+                    </button>
+                  )}
                   {onLogout && (
                     <button 
                       onClick={onLogout}

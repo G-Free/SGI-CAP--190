@@ -28,8 +28,8 @@ Navegador (React 19 + Vite)  ──HTTPS──▶  Supabase
 | Elaborar partilha mensal | ✓ | ✓ | — |
 | Autorizar partilha (quem elabora não autoriza) | ✓ | — | — |
 | Actividades | ✓ | — | leitura |
-| Configurações e utilizadores | ✓ | — | — |
-| Ler auditoria | ✓ | — | — |
+| Configurações e utilizadores (módulo «Utilizadores e Permissões») | ✓ | — | — |
+| Consultar a auditoria (módulo «Auditoria») | ✓ | — | — |
 | 2.º factor (TOTP) obrigatório | ✓ | ✓ | — |
 
 ## Desenvolvimento
@@ -55,12 +55,19 @@ npm run dev                  # http://localhost:3000
 
 ```
 src/
-  auth/AuthGate.tsx        sessão, perfil, MFA, recuperação de password, fim por inactividade
+  auth/AuthGate.tsx        sessão, perfil, MFA, troca obrigatória/recuperação de password, inactividade
   data/DataProvider.tsx    leitura e escrita no Supabase
-  lib/                     regras de negócio (quotas, validação, CSV, datas, imagens) + testes
-  components/              módulos da interface
+  lib/                     regras de negócio (quotas, validação, CSV, datas, imagens, auditoria) + testes
+  components/
+    QuotasView.tsx         composição das secções de Quotas
+    quotas/                useQuotasView (estado e acções) + histórico, matriz, distribuição, modais
+    MilitantesView.tsx     composição das secções de Militantes
+    militantes/            useMilitantesView + filtros, tabela, ficha, formulário, modais
+    utilizadores/          módulo «Utilizadores e Permissões»
+    auditoria/             módulo «Auditoria»
 supabase/
-  migrations/              esquema, RLS, funções e auditoria
+  migrations/              esquema, RLS, funções, auditoria e gestão de utilizadores
+  functions/               Edge Function gerir-utilizadores (criar contas, repor password/MFA)
   tests/                   testes de segurança da base de dados
 docs/CONFIGURACAO.md       instalação, primeiro administrador, alojamento, cópias de segurança
 ```
