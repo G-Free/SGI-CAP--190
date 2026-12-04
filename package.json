@@ -22,7 +22,7 @@
     "@vitejs/plugin-react": "^5.0.4",
     "exceljs": "^4.4.0",
     "jspdf": "^4.2.1",
-    "lucide-react": "^0.546.0",
+    "lucide-react": "^1.85.0",
     "react": "^19.0.1",
     "react-dom": "^19.0.1",
     "recharts": "^3.11.3"
