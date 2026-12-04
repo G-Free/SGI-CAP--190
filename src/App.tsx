@@ -12,6 +12,8 @@ import { supabaseConfigured } from "./lib/supabase";
 import { MONTHS_FULL } from "./lib/dates";
 import { tabsPermitidas } from "./lib/permissoes";
 import { SessaoProvider } from "./auth/sessao";
+import { ConfigProvider, ConfigSessaoProvider, useConfigContexto, useConfiguracoes } from "./config/ConfigProvider";
+import { config } from "./lib/configRuntime";
 import type { ActiveTab, AppNotification, Militante, UserSession } from "./types";
 
 // Divisão de código: cada módulo é carregado só quando é aberto.
@@ -26,6 +28,7 @@ const PlaneamentoView = lazy(() => import("./components/PlaneamentoView").then(m
 const UtilizadoresView = lazy(() => import("./components/utilizadores/UtilizadoresView").then(m => ({ default: m.UtilizadoresView })));
 const ImportacaoView = lazy(() => import("./components/importacao/ImportacaoView").then(m => ({ default: m.ImportacaoView })));
 const ComunicacoesView = lazy(() => import("./components/comunicacoes/ComunicacoesView").then(m => ({ default: m.ComunicacoesView })));
+const ConfiguracoesView = lazy(() => import("./components/configuracoes/ConfiguracoesView").then(m => ({ default: m.ConfiguracoesView })));
 const AuditoriaView = lazy(() => import("./components/auditoria/AuditoriaView").then(m => ({ default: m.AuditoriaView })));
 
 type NotifType = AppNotification["type"];
@@ -36,13 +39,29 @@ const formatAKZ = (val: number) =>
     .format(val).replace("Kz", "AKZ").trim();
 
 export default function App() {
-  const [theme, setTheme] = useState<"light" | "dark">(() => {
-    try {
-      return localStorage.getItem("mpla_theme") === "dark" ? "dark" : "light";
-    } catch {
-      return "light";
-    }
-  });
+  return (
+    <ConfigProvider>
+      <Aplicacao />
+    </ConfigProvider>
+  );
+}
+
+/** Tema escolhido pelo utilizador ou, se nunca escolheu, o predefinido na Central de Configurações. */
+function temaInicial(): "light" | "dark" {
+  try {
+    const guardado = localStorage.getItem("mpla_theme");
+    if (guardado === "dark" || guardado === "light") return guardado;
+  } catch { /* ignorar */ }
+  const p = config("tema_predefinido");
+  if (p === "escuro") return "dark";
+  if (p === "automatico" && typeof window !== "undefined" && window.matchMedia?.("(prefers-color-scheme: dark)").matches) return "dark";
+  return "light";
+}
+
+function Aplicacao() {
+  const { carregado: configCarregada } = useConfigContexto();
+  const [theme, setTheme] = useState<"light" | "dark">(temaInicial);
+  useEffect(() => { if (configCarregada) setTheme(temaInicial()); }, [configCarregada]);
 
   const toggleTheme = () => {
     setTheme(prev => {
@@ -93,6 +112,7 @@ export default function App() {
       <AuthGate theme={theme} onToggleTheme={toggleTheme}>
         {(user, logout) => (
           <SessaoProvider user={user}>
+          <ConfigSessaoProvider>
           <DataProvider session={user} notify={addNotification}>
             <Workspace
               user={user}
@@ -104,6 +124,7 @@ export default function App() {
               addNotification={addNotification}
             />
           </DataProvider>
+          </ConfigSessaoProvider>
           </SessaoProvider>
         )}
       </AuthGate>
@@ -126,7 +147,14 @@ function Workspace({ user, logout, theme, toggleTheme, notifications, setNotific
   const data = useData();
   const [activeTab, setActiveTab] = useState<ActiveTab>("DASHBOARD");
   const [alterarPassword, setAlterarPassword] = useState(false);
-  const permitidas = tabsPermitidas(user.permissoes);
+  const { funcionalidades } = useConfigContexto();
+  const cfg = useConfiguracoes();
+  const permitidas = tabsPermitidas(user.permissoes, funcionalidades);
+  const gereConfiguracoes = user.permissoes.includes("configuracoes.gerir") || user.permissoes.includes("configuracoes.aprovar");
+  useInactividade(cfg.sessao_inactividade_min, () => {
+    addNotification("info", "Sessão terminada", `Sem actividade durante ${cfg.sessao_inactividade_min} minutos.`);
+    void logout();
+  });
   const tab = permitidas.includes(activeTab) ? activeTab : "DASHBOARD";
   const notif = (n: { type: NotifType; title: string; message: string }) => addNotification(n.type, n.title, n.message);
 
@@ -183,6 +211,16 @@ function Workspace({ user, logout, theme, toggleTheme, notifications, setNotific
     return false;
   };
 
+  if (cfg.modo_manutencao && !gereConfiguracoes) {
+    return (
+      <div className="h-screen flex flex-col items-center justify-center gap-4 p-6 text-center bg-zinc-50" id="ecra-manutencao">
+        <h1 className="text-lg font-black uppercase text-zinc-900">{cfg.app_nome} em manutenção</h1>
+        <p className="text-sm text-zinc-600 max-w-md whitespace-pre-wrap">{cfg.mensagem_manutencao}</p>
+        <button type="button" onClick={() => void logout()} className="px-4 py-2 text-xs font-black text-white bg-red-700 rounded-lg cursor-pointer">Sair</button>
+      </div>
+    );
+  }
+
   if (data.loading) {
     return <div className="h-screen flex items-center justify-center text-xs font-bold text-zinc-500">A carregar dados…</div>;
   }
@@ -206,6 +244,16 @@ function Workspace({ user, logout, theme, toggleTheme, notifications, setNotific
         <Sidebar activeTab={tab} setActiveTab={setActiveTab} permitidas={permitidas} />
 
         <main className="flex-1 p-4 md:p-6 lg:p-8 overflow-y-auto select-text bg-zinc-50/50" id="main-content">
+          {cfg.modo_manutencao && gereConfiguracoes && (
+            <div className="mb-4 p-3 rounded-lg border border-amber-300 bg-amber-50 text-amber-900 text-xs font-bold" id="aviso-manutencao">
+              Modo de manutenção activo: só quem gere ou aprova configurações está a usar o sistema.
+            </div>
+          )}
+          {cfg.mensagem_institucional && (
+            <div className="mb-4 p-3 rounded-lg border border-red-200 bg-white text-zinc-800 text-xs font-semibold whitespace-pre-wrap" id="mensagem-institucional">
+              {cfg.mensagem_institucional}
+            </div>
+          )}
           {data.loadError && (
             <div className="mb-4 p-3 rounded-lg border border-red-200 bg-red-50 text-red-900 text-xs font-bold flex items-center justify-between gap-4">
               <span>Não foi possível carregar os dados: {data.loadError}</span>
@@ -253,6 +301,7 @@ function Workspace({ user, logout, theme, toggleTheme, notifications, setNotific
             )}
             {tab === "UTILIZADORES" && <UtilizadoresView userSession={user} onAddNotification={notif} />}
             {tab === "AUDITORIA" && <AuditoriaView />}
+            {tab === "CONFIGURACOES" && <ConfiguracoesView userSession={user} onAddNotification={notif} onNavigate={t => setActiveTab(t)} />}
             {tab === "COMUNICACOES" && <ComunicacoesView onAddNotification={notif} />}
             {tab === "IMPORTAR" && <ImportacaoView userSession={user} onAddNotification={notif} />}
             {tab === "INSTRUCOES" && <InstrucoesView />}
@@ -317,4 +366,25 @@ function ConfiguracaoEmFalta() {
       </div>
     </div>
   );
+}
+
+/** Termina a sessão após N minutos sem rato, teclado ou toque. */
+function useInactividade(minutos: number, aoExpirar: () => void) {
+  const ref = React.useRef(aoExpirar);
+  ref.current = aoExpirar;
+  useEffect(() => {
+    if (!minutos || minutos <= 0) return;
+    let t: ReturnType<typeof setTimeout>;
+    const reiniciar = () => {
+      clearTimeout(t);
+      t = setTimeout(() => ref.current(), minutos * 60_000);
+    };
+    const eventos = ["mousemove", "keydown", "click", "touchstart", "scroll"] as const;
+    eventos.forEach(e => window.addEventListener(e, reiniciar, { passive: true }));
+    reiniciar();
+    return () => {
+      clearTimeout(t);
+      eventos.forEach(e => window.removeEventListener(e, reiniciar));
+    };
+  }, [minutos]);
 }

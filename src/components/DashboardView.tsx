@@ -41,7 +41,7 @@ import { Militante, QuotaPayment, AppNotification, ActiveTab } from "../types";
 import { useData, type NovaQuotaInput } from "../data/DataProvider";
 import { usePode } from "../auth/sessao";
 import { currentMonth as mesCorrente, currentYear as anoCorrente, todayISO, MONTHS_FULL } from "../lib/dates";
-import { emFaltaNoMes, idade, VALOR_QUOTA_PADRAO } from "../lib/quotas";
+import { emFaltaNoMes, idade, valorQuotaPadrao } from "../lib/quotas";
 import { descreverResultado, enviarMensagens } from "../lib/notificacoes";
 
 interface DashboardViewProps {
@@ -1487,7 +1487,7 @@ Secretariado do CAP-190`);
             <h3 className="text-sm font-black uppercase text-zinc-900">Registar quota</h3>
             <p className="font-bold text-zinc-700">
               Quota de {MONTHS_FULL[currentMonth - 1]}/{currentYear} de <strong>{quickPayAlvo.nome}</strong> no valor de{" "}
-              {formatAKZ(VALOR_QUOTA_PADRAO)}, paga hoje?
+              {formatAKZ(valorQuotaPadrao())}, paga hoje?
             </p>
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setQuickPayAlvo(null)}
@@ -1496,7 +1496,7 @@ Secretariado do CAP-190`);
                 onClick={async () => {
                   const alvo = quickPayAlvo;
                   setQuickPayAlvo(null);
-                  await onAddPayment({ militanteId: alvo.id, mes: currentMonth, ano: currentYear, valor: VALOR_QUOTA_PADRAO, dataPagamento: todayISO() });
+                  await onAddPayment({ militanteId: alvo.id, mes: currentMonth, ano: currentYear, valor: valorQuotaPadrao(), dataPagamento: todayISO() });
                 }}
                 className="px-4 py-2 bg-red-700 hover:bg-red-800 text-white rounded-lg font-black cursor-pointer">
                 Confirmar

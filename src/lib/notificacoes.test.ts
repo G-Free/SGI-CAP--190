@@ -61,3 +61,27 @@ describe("fornecedores", () => {
     expect(verificarCanal(ligado, [f]).every(p => p.feito)).toBe(true);
   });
 });
+
+import { validarValor } from "./configValidacao";
+import { definirConfiguracoes, config, inicioCobranca, PREDEFINIDOS } from "./configRuntime";
+import { valorQuotaPadrao } from "./quotas";
+
+describe("central de configurações", () => {
+  it("valida os valores como a base de dados", () => {
+    expect(validarValor({ tipo: "numero", opcoes: null, validacao: { min: 1, max: 10 } }, 0)).toMatch(/mínimo/);
+    expect(validarValor({ tipo: "numero", opcoes: null, validacao: {} }, "5")).toMatch(/número/);
+    expect(validarValor({ tipo: "lista", opcoes: ["a", "b"], validacao: {} }, "c")).toMatch(/lista/);
+    expect(validarValor({ tipo: "email", opcoes: null, validacao: {} }, "")).toBeNull();
+    expect(validarValor({ tipo: "url", opcoes: null, validacao: {} }, "http://x")).toMatch(/https/);
+    expect(validarValor({ tipo: "mes", opcoes: null, validacao: {} }, "2026-13")).toMatch(/AAAA-MM/);
+    expect(validarValor({ tipo: "texto", opcoes: null, validacao: { min: 2 } }, " a ")).toMatch(/Mínimo/);
+  });
+  it("aplica as configurações e ignora valores de tipo errado", () => {
+    definirConfiguracoes({ valor_quota_padrao: 12000, inicio_cobranca: "2026-03", app_nome: 5 });
+    expect(valorQuotaPadrao()).toBe(12000);
+    expect(inicioCobranca()).toEqual({ ano: 2026, mes: 3 });
+    expect(config("app_nome")).toBe(PREDEFINIDOS.app_nome);
+    definirConfiguracoes({});
+    expect(valorQuotaPadrao()).toBe(10000);
+  });
+});

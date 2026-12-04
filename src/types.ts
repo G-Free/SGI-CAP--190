@@ -68,7 +68,8 @@ export type ActiveTab =
   | "UTILIZADORES"
   | "AUDITORIA"
   | "IMPORTAR"
-  | "COMUNICACOES";
+  | "COMUNICACOES"
+  | "CONFIGURACOES";
 
 /** Variante visual dos ecrãs (derivada das permissões do perfil). */
 export type UserRole = "Administrador" | "Tesoureiro" | "Secretário";

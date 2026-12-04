@@ -5,8 +5,9 @@
 
 import { jsPDF } from "jspdf";
 import { ajustarTextoAoPapel } from "./pdfAjuste";
+import { config } from "./configRuntime";
 import { currentMonth, currentYear } from "./dates";
-import { mesesEmFalta, VALOR_QUOTA_PADRAO } from "./quotas";
+import { mesesEmFalta, valorQuotaPadrao } from "./quotas";
 import { Militante, QuotaPayment } from "../types";
 
 export interface PDFExportOptions {
@@ -120,7 +121,7 @@ export function generateReportPDF(
     const meses = mesesEmFalta(m, payments, ano, mesReferencia)
       .filter(mes => mesFilter === "Todos" || mes === parseInt(mesFilter, 10));
     if (meses.length > 0) {
-      devedoresMap.set(m.id, { totalDivida: meses.length * VALOR_QUOTA_PADRAO, mesesDevidos: meses });
+      devedoresMap.set(m.id, { totalDivida: meses.length * valorQuotaPadrao(), mesesDevidos: meses });
     }
   });
 
@@ -144,17 +145,17 @@ export function generateReportPDF(
     doc.setFont("Helvetica", "bold");
     doc.setFontSize(16);
     doc.setTextColor(185, 28, 28); // red-700
-    doc.text("MPLA", 14, 18);
+    doc.text(config("pdf_sigla"), 14, 18);
     
     doc.setFont("Helvetica", "bold");
     doc.setFontSize(10);
     doc.setTextColor(24, 24, 27); // Zinc-900
-    doc.text("COMITE DE ACCAO DO PARTIDO - 190", 14, 24);
+    doc.text(config("pdf_titulo"), 14, 24);
     
     doc.setFont("Helvetica", "normal");
     doc.setFontSize(8);
     doc.setTextColor(113, 113, 122); // Zinc-500
-    doc.text("Ingombota - Luanda * Angola", 14, 29);
+    doc.text(config("pdf_local"), 14, 29);
     doc.text(`Documento de Controle Interno * Emitido em ${formattedToday} * Pagina ${pageNumber}`, 14, 34);
 
     // Draw Official Flag Logo on PDF
@@ -663,8 +664,8 @@ export function generateReportPDF(
   doc.setFont("Helvetica", "bold");
   doc.setFontSize(7.5);
   doc.setTextColor(113, 113, 122);
-  doc.text("SECRETARIA PARA ADMINISTRACAO", 21, startY + 4);
-  doc.text("COORDENADOR GERAL DO CAP-190", 121, startY + 4);
+  doc.text(config("pdf_assinatura_1"), 21, startY + 4);
+  doc.text(config("pdf_assinatura_2"), 121, startY + 4);
   
   doc.save(`CAP190_Relatorio_${activeReport}_${ano}.pdf`);
 }
@@ -714,17 +715,17 @@ export function generateMonthlySharePDF(
     doc.setFont("Helvetica", "bold");
     doc.setFontSize(16);
     doc.setTextColor(185, 28, 28); // red-700
-    doc.text("MPLA", 14, 18);
+    doc.text(config("pdf_sigla"), 14, 18);
     
     doc.setFont("Helvetica", "bold");
     doc.setFontSize(10);
     doc.setTextColor(24, 24, 27); // Zinc-900
-    doc.text("COMITE DE ACCAO DO PARTIDO - 190", 14, 24);
+    doc.text(config("pdf_titulo"), 14, 24);
     
     doc.setFont("Helvetica", "normal");
     doc.setFontSize(8);
     doc.setTextColor(113, 113, 122); // Zinc-500
-    doc.text("Ingombota - Luanda * Angola", 14, 29);
+    doc.text(config("pdf_local"), 14, 29);
     doc.text(`Relatório de Partilha de Quotas * Emitido em ${reportEmissionDate.split("-").reverse().join("/")} * Pagina ${pageNumber}`, 14, 34);
 
     // Draw Official Flag Logo on PDF

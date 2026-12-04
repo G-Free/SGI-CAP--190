@@ -2,9 +2,15 @@
 import { Plus, Trash2, X, Check } from "lucide-react";
 import { MilitanteEstado } from "../../types";
 import type { MilitantesVM } from "./useMilitantesView";
+import { useListaReferencia } from "../../config/ConfigProvider";
+import { CARGOS } from "../../lib/importacao";
 
 export function FormularioMilitanteModal({ vm }: { vm: MilitantesVM }) {
   const { aGravar, carregarFoto, editingMilitante, formAnoInclusao, formBairro, formCargo, formConsentimento, formDataAdmissao, formDataNascimento, formEmail, formErros, formEstado, formFoto, formGenero, formMorada, formNome, formNumeroCartao, formProfissao, formRegistoEleitoral, formSetor, formTelefone, formZona, fotoErro, handleSaveMilitante, isModalOpen, setFormAnoInclusao, setFormBairro, setFormCargo, setFormConsentimento, setFormDataAdmissao, setFormDataNascimento, setFormEmail, setFormEstado, setFormFoto, setFormGenero, setFormMorada, setFormNome, setFormNumeroCartao, setFormProfissao, setFormRegistoEleitoral, setFormSetor, setFormTelefone, setFormZona, setIsModalOpen } = vm;
+  const cargos = useListaReferencia("cargos", CARGOS);
+  const bairros = useListaReferencia("bairros");
+  const sectores = useListaReferencia("sectores");
+  const zonas = useListaReferencia("zonas");
   return (
     <>
       {/* 5. Add / Edit Form Modal */}
@@ -175,6 +181,7 @@ export function FormularioMilitanteModal({ vm }: { vm: MilitantesVM }) {
                     onChange={(e) => setFormBairro(e.target.value)}
                     className="w-full px-3 py-2 font-medium border border-zinc-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-red-600 focus:border-red-600 bg-zinc-50 text-xs"
                     id="form-input-bairro"
+                    list="lista-bairros"
                   />
                 </div>
 
@@ -191,6 +198,9 @@ export function FormularioMilitanteModal({ vm }: { vm: MilitantesVM }) {
                   />
                 </div>
 
+                <datalist id="lista-bairros">{bairros.map(v => <option key={v} value={v} />)}</datalist>
+                <datalist id="lista-sectores">{sectores.map(v => <option key={v} value={v} />)}</datalist>
+                <datalist id="lista-zonas">{zonas.map(v => <option key={v} value={v} />)}</datalist>
                 {/* Cargo */}
                 <div className="space-y-1.5 sm:col-span-2">
                   <label className="font-extrabold text-zinc-700 block">Cargo / Função no Comité</label>
@@ -200,20 +210,7 @@ export function FormularioMilitanteModal({ vm }: { vm: MilitantesVM }) {
                     className="w-full px-3 py-2 font-bold border border-zinc-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-red-600 focus:border-red-600 bg-zinc-50 text-xs cursor-pointer text-zinc-800"
                     id="form-select-cargo"
                   >
-                    <option value="Primeiro (a) Secretário">Primeiro (a) Secretário</option>
-                    <option value="Segundo Secretário">Segundo Secretário</option>
-                    <option value="Secretário / Organização e Mobilização">Secretário / Organização e Mobilização</option>
-                    <option value="Secretário P/ Questões Políticas e Eleitorais">Secretário P/ Questões Políticas e Eleitorais</option>
-                    <option value="Secretário P/ Questões da Comunidade">Secretário P/ Questões da Comunidade</option>
-                    <option value="Secretário P/ Informação e Propaganda">Secretário P/ Informação e Propaganda</option>
-                    <option value="Secretário P/ Formação de Militantes e Educação Patriótica">Secretário P/ Formação de Militantes e Educação Patriótica</option>
-                    <option value="Comissão de Auditoria, Ética e Disciplina">Comissão de Auditoria, Ética e Disciplina</option>
-                    <option value="Tesoureiro">Tesoureiro</option>
-                    <option value="Coordenadora da Secção da OMA">Coordenadora da Secção da OMA</option>
-                    <option value="Coordenador (a) do Núcleo da JMPLA">Coordenador (a) do Núcleo da JMPLA</option>
-                    <option value="Membros de direcção (suplentes)">Membros de direcção (suplentes)</option>
-                    <option value="Militantes">Militantes</option>
-                    <option value="Membro do Partido">Membro do Partido</option>
+                    {(cargos.includes(formCargo) || !formCargo ? cargos : [formCargo, ...cargos]).map(c => <option key={c} value={c}>{c}</option>)}
                   </select>
                 </div>
 
@@ -282,6 +279,7 @@ export function FormularioMilitanteModal({ vm }: { vm: MilitantesVM }) {
                     placeholder="Ex: Setor A"
                     className="w-full px-3 py-2 font-semibold border border-zinc-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-red-600 focus:border-red-600 bg-zinc-50 text-xs"
                     id="form-input-setor"
+                    list="lista-sectores"
                   />
                 </div>
 
@@ -295,6 +293,7 @@ export function FormularioMilitanteModal({ vm }: { vm: MilitantesVM }) {
                     placeholder="Ex: Zona Norte"
                     className="w-full px-3 py-2 font-semibold border border-zinc-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-red-600 focus:border-red-600 bg-zinc-50 text-xs"
                     id="form-input-zona"
+                    list="lista-zonas"
                   />
                 </div>
 

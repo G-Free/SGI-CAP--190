@@ -7,7 +7,7 @@ import { useData, type NovaQuotaInput } from "../../data/DataProvider";
 import { currentYear, todayISO, yearOptions } from "../../lib/dates";
 import { buildCsv, downloadCsv } from "../../lib/csv";
 import { validarQuotas } from "../../lib/validation";
-import { VALOR_QUOTA_PADRAO } from "../../lib/quotas";
+import { valorQuotaPadrao } from "../../lib/quotas";
 import { QuotasViewProps, MONTHS_FULL } from "./comum";
 
 export function useQuotasView({ 
@@ -85,7 +85,7 @@ export function useQuotasView({
 
   const [formAno, setFormAno] = useState<number>(currentYear());
 
-  const [formValor, setFormValor] = useState<string>(String(VALOR_QUOTA_PADRAO));
+  const [formValor, setFormValor] = useState<string>(String(valorQuotaPadrao()));
 
   const [formMesesQtd, setFormMesesQtd] = useState<number>(1);
 
@@ -323,7 +323,7 @@ export function useQuotasView({
       handleToggle(existingPayment.id);
     } else {
       // Lançamento rápido do valor de referência, pago hoje
-      const quickValor = VALOR_QUOTA_PADRAO;
+      const quickValor = valorQuotaPadrao();
       setConfirmAction({
         type: "VALIDATE",
         title: "Lançamento Rápido (Matriz)",

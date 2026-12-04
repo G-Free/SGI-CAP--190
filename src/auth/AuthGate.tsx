@@ -12,7 +12,7 @@ import { supabase, mensagemErro } from "../lib/supabase";
 import { LoginScreen } from "../components/LoginScreen";
 import type { UserSession } from "../types";
 import { varianteVisual } from "../lib/permissoes";
-import { PASSWORD_MIN, validarNovaPassword } from "../lib/validation";
+import { passwordMin, validarNovaPassword } from "../lib/validation";
 
 const INACTIVIDADE_MS = 30 * 60 * 1000; // 30 minutos
 
@@ -323,7 +323,7 @@ function NovaPassword({ onConcluido, onSair, titulo = "Definir nova password", e
       <h2 className="text-lg font-black text-white uppercase">{titulo}</h2>
       {explicacao && <p className="text-xs text-zinc-400">{explicacao}</p>}
       <form onSubmit={guardar} className="w-full space-y-3" id="form-nova-password">
-        <input type="password" autoComplete="new-password" placeholder={`Nova password (mín. ${PASSWORD_MIN} caracteres)`} value={p1} onChange={e => setP1(e.target.value)} className={campo} id="nova-password-1" />
+        <input type="password" autoComplete="new-password" placeholder={`Nova password (mín. ${passwordMin()} caracteres)`} value={p1} onChange={e => setP1(e.target.value)} className={campo} id="nova-password-1" />
         <input type="password" autoComplete="new-password" placeholder="Repetir password" value={p2} onChange={e => setP2(e.target.value)} className={campo} id="nova-password-2" />
         <button disabled={aGravar} className="w-full bg-red-700 hover:bg-red-800 disabled:opacity-50 text-white font-black text-xs uppercase py-3 rounded-lg cursor-pointer">
           {aGravar ? "A guardar…" : "Guardar"}
@@ -362,7 +362,7 @@ export function AlterarPasswordModal({ onFechar, onAlterada }: { onFechar: () =>
     <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" id="modal-alterar-password">
       <form onSubmit={guardar} className="bg-white rounded-xl shadow-2xl max-w-sm w-full p-6 space-y-3 text-xs">
         <h3 className="text-sm font-black uppercase text-zinc-900 flex items-center gap-2"><KeyRound className="w-4 h-4 text-red-700" /> Alterar password</h3>
-        <p className="text-zinc-500 font-bold">Mínimo {PASSWORD_MIN} caracteres, com maiúsculas, minúsculas, números e um símbolo.</p>
+        <p className="text-zinc-500 font-bold">Mínimo {passwordMin()} caracteres, com maiúsculas, minúsculas, números e um símbolo.</p>
         <input type="password" autoComplete="new-password" placeholder="Nova password" value={p1} onChange={e => setP1(e.target.value)} className={campo} />
         <input type="password" autoComplete="new-password" placeholder="Repetir password" value={p2} onChange={e => setP2(e.target.value)} className={campo} />
         {erro && <p className="text-red-700 font-bold" role="alert">{erro}</p>}
