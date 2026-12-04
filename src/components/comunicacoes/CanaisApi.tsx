@@ -2,14 +2,16 @@ import React, { useEffect, useState } from "react";
 import { KeyRound, Loader2, Mail, MessageCircle, Save, Send, Smartphone, Trash2, CheckCircle2 } from "lucide-react";
 import { supabase, mensagemErro } from "../../lib/supabase";
 import { FORNECEDORES, processarFila } from "../../lib/notificacoes";
-import type { CanalComunicacao, CanalConfig } from "../../types";
+import { guia } from "../../lib/fornecedoresCatalogo";
+import type { CanalComunicacao, CanalConfig, FornecedorComunicacao } from "../../types";
 import type { Notify } from "./ComunicacoesView";
 
 const ICONE: Record<CanalComunicacao, React.ElementType> = { SMS: Smartphone, EMAIL: Mail, WHATSAPP: MessageCircle };
 const NOME: Record<CanalComunicacao, string> = { SMS: "SMS", EMAIL: "Email", WHATSAPP: "WhatsApp" };
 
-function CartaoCanal({ canal, editavel, onGuardado, onAddNotification }: {
-  canal: CanalConfig; editavel: boolean; onGuardado: () => void; onAddNotification: Notify;
+function CartaoCanal({ canal, fornecedores, editavel, onGuardado, onAddNotification, onRegistar }: {
+  canal: CanalConfig; fornecedores: FornecedorComunicacao[]; editavel: boolean; onGuardado: () => void; onAddNotification: Notify;
+  onRegistar: () => void;
 }) {
   const [c, setC] = useState(canal);
   const [chave, setChave] = useState("");
@@ -18,6 +20,25 @@ function CartaoCanal({ canal, editavel, onGuardado, onAddNotification }: {
   useEffect(() => setC(canal), [canal]);
 
   const forn = FORNECEDORES[c.canal].find(f => f.id === c.fornecedor) ?? FORNECEDORES[c.canal][0];
+  const disponiveis = fornecedores.filter(f => f.canais.includes(c.canal) && (f.estado !== "Encerrado" || f.id === c.fornecedor_id));
+  const registado = fornecedores.find(f => f.id === c.fornecedor_id);
+
+  const escolherFornecedor = (id: string) => {
+    const f = fornecedores.find(x => x.id === id);
+    if (!f) {
+      setC(x => ({ ...x, fornecedor_id: null, fornecedor: "teste", modo_teste: true, parametros: {} }));
+      return;
+    }
+    const g = guia(f.tipo_api);
+    setC(x => {
+      const mesmoTipo = x.fornecedor === f.tipo_api;
+      const parametros: Record<string, string> = mesmoTipo ? { ...x.parametros } : {};
+      if (g?.conta.parametro && !parametros[g.conta.parametro] && f.conta_identificador) parametros[g.conta.parametro] = f.conta_identificador;
+      const remetente = (mesmoTipo && x.remetente) || f.remetentes_aprovados.split(",")[0]?.trim() || "";
+      return { ...x, fornecedor_id: f.id, fornecedor: f.tipo_api, parametros, remetente,
+               modo_teste: f.estado === "Suspenso" || f.estado === "Encerrado" ? true : x.modo_teste };
+    });
+  };
   const Icone = ICONE[c.canal];
   const alterado = JSON.stringify(c) !== JSON.stringify(canal);
   const id = c.canal.toLowerCase();
@@ -26,7 +47,7 @@ function CartaoCanal({ canal, editavel, onGuardado, onAddNotification }: {
     setOcupado("guardar");
     const parametros = Object.fromEntries(forn.parametros.map(p => [p.chave, String(c.parametros?.[p.chave] ?? "").trim()]).filter(([, v]) => v));
     const { error } = await supabase.rpc("guardar_canal", {
-      p_canal: c.canal, p_fornecedor: c.fornecedor, p_activo: c.activo, p_modo_teste: c.modo_teste,
+      p_canal: c.canal, p_fornecedor_id: c.fornecedor_id, p_activo: c.activo, p_modo_teste: c.modo_teste,
       p_remetente: c.remetente, p_parametros: parametros, p_limite_diario: c.limite_diario,
     });
     setOcupado("");
@@ -86,11 +107,24 @@ function CartaoCanal({ canal, editavel, onGuardado, onAddNotification }: {
       </div>
 
       <div>
-        <label className={lbl} htmlFor={`canal-${id}-fornecedor`}>Fornecedor (API)</label>
-        <select id={`canal-${id}-fornecedor`} className={inp} disabled={!editavel} value={c.fornecedor}
-          onChange={e => setC(x => ({ ...x, fornecedor: e.target.value, modo_teste: e.target.value === "teste" ? true : x.modo_teste, parametros: {} }))}>
-          {FORNECEDORES[c.canal].map(f => <option key={f.id} value={f.id}>{f.nome}</option>)}
+        <label className={lbl} htmlFor={`canal-${id}-fornecedor`}>Fornecedor</label>
+        <select id={`canal-${id}-fornecedor`} className={inp} disabled={!editavel} value={c.fornecedor_id ?? ""}
+          onChange={e => escolherFornecedor(e.target.value)}>
+          <option value="">Nenhum — só modo de teste</option>
+          {disponiveis.map(f => <option key={f.id} value={f.id}>{f.nome} ({guia(f.tipo_api)?.nome}){f.estado !== "Activo" ? ` — ${f.estado}` : ""}</option>)}
         </select>
+        {disponiveis.length === 0 && (
+          <p className="text-[11px] text-zinc-500 mt-1">
+            Nenhum fornecedor registado para {NOME[c.canal]}.{" "}
+            <button type="button" onClick={onRegistar} className="font-black text-red-700 cursor-pointer" id={`canal-${id}-registar`}>Registar fornecedor</button>
+          </p>
+        )}
+        {registado && (
+          <p className="text-[11px] text-zinc-500 mt-1">
+            {guia(registado.tipo_api)?.nome} · estado {registado.estado}
+            {registado.remetentes_aprovados && ` · remetentes aprovados: ${registado.remetentes_aprovados}`}
+          </p>
+        )}
       </div>
 
       {c.fornecedor !== "teste" && (
@@ -170,19 +204,21 @@ function CartaoCanal({ canal, editavel, onGuardado, onAddNotification }: {
   );
 }
 
-export function CanaisApi({ canais, editavel, onGuardado, onAddNotification }: {
-  canais: CanalConfig[]; editavel: boolean; onGuardado: () => void; onAddNotification: Notify;
+export function CanaisApi({ canais, fornecedores, editavel, onGuardado, onAddNotification, onRegistar }: {
+  canais: CanalConfig[]; fornecedores: FornecedorComunicacao[]; editavel: boolean; onGuardado: () => void; onAddNotification: Notify;
+  onRegistar: () => void;
 }) {
   return (
     <div className="space-y-4">
       <p className="text-xs text-zinc-600">
-        Ligue cada canal a um fornecedor por API. As chaves ficam guardadas só no servidor e nunca voltam a ser mostradas.
+        Ligue cada canal a um fornecedor registado em «Fornecedores». As chaves ficam guardadas só no servidor e nunca voltam a ser mostradas.
         Enquanto não houver contrato com um fornecedor, use o modo de teste: tudo funciona, mas as mensagens ficam «simuladas».
       </p>
       <div className="grid xl:grid-cols-3 gap-4">
         {(["SMS", "EMAIL", "WHATSAPP"] as CanalComunicacao[]).map(k => canais.find(c => c.canal === k)).filter(Boolean).map(c => (
           <React.Fragment key={c!.canal}>
-            <CartaoCanal canal={c!} editavel={editavel} onGuardado={onGuardado} onAddNotification={onAddNotification} />
+            <CartaoCanal canal={c!} fornecedores={fornecedores} editavel={editavel} onGuardado={onGuardado}
+              onAddNotification={onAddNotification} onRegistar={onRegistar} />
           </React.Fragment>
         ))}
       </div>

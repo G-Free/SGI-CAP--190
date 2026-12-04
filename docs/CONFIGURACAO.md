@@ -134,7 +134,9 @@ O módulo é temporário: quando a carga terminar, retire a permissão **dados.i
 
 Menu **Comunicações** (permissões `notificacoes.ver`, `notificacoes.enviar`, `notificacoes.configurar`).
 
-1. **Canais e APIs** — para cada canal escolha o fornecedor, preencha os parâmetros e cole a chave API (fica só no servidor, em `privado.segredos_canais`, e nunca é devolvida à interface). Fornecedores suportados:
+0. **Fornecedores** — registe cada fornecedor/conta com empresa, contactos, contrato (n.º, plano, modalidade, vigência), custos por mensagem, orçamento mensal e dados técnicos (identificador da conta, remetentes aprovados, painel, documentação). O SGI avisa 30 dias antes do fim do contrato e mostra as mensagens entregues e o custo estimado do mês. Um fornecedor suspenso ou encerrado põe os seus canais em modo de teste.
+   **Configuração** — estado da configuração por canal (o que falta), parâmetros gerais (hora do envio diário, horário permitido, tentativas por mensagem, indicativo do país) e guias passo a passo para cada fornecedor (onde criar a conta, onde obter cada dado e onde o colar no SGI).
+1. **Canais e APIs** — para cada canal escolha o fornecedor registado, preencha os parâmetros e cole a chave API (fica só no servidor, em `privado.segredos_canais`, e nunca é devolvida à interface). Fornecedores suportados:
    - SMS: Africa's Talking, Twilio, Brevo
    - Email: Resend, Brevo (o domínio/remetente tem de estar verificado no fornecedor)
    - WhatsApp: Meta Cloud API (WhatsApp Business; exige um modelo de mensagem aprovado com um parâmetro `{{1}}`), Twilio

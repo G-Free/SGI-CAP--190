@@ -121,7 +121,7 @@ export function HistoricoMensagens({ onAddNotification }: { onAddNotification: N
                 {aProcessar ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />} Enviar pendentes
               </button>
               <button type="button" disabled={aProcessar} onClick={() => void gerarEEnviar(true)} id="gerar-hoje-btn"
-                title="Gera já as mensagens automáticas de hoje (normalmente feito às 08:00)"
+                title="Gera já as mensagens automáticas de hoje (normalmente feito à hora definida em Configuração)"
                 className="flex items-center gap-1 px-3 py-1.5 text-xs font-black text-white bg-red-700 hover:bg-red-800 rounded-lg disabled:opacity-50 cursor-pointer">
                 <Zap className="w-3.5 h-3.5 text-yellow-400" /> Gerar automáticas de hoje
               </button>
