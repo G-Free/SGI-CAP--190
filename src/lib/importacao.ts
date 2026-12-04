@@ -5,7 +5,6 @@
  */
 import type { Militante, QuotaPayment } from "../types";
 import { MONTHS_FULL } from "./dates";
-import { VALOR_QUOTA_PADRAO } from "./quotas";
 import { validarMilitante, validarQuotas, type NovaQuota } from "./validation";
 
 export type Celula = string | number | boolean | Date | null | undefined;
@@ -58,7 +57,7 @@ export const COLUNAS_QUOTAS: Coluna[] = [
   { chave: "nome", titulo: "Nome (referência)", obrigatorio: false, ajuda: "Só para conferência; não é gravado.", largura: 30 },
   { chave: "mes", titulo: "Mês", obrigatorio: true, ajuda: "Número (1 a 12) ou nome do mês.", lista: [...MONTHS_FULL], largura: 12 },
   { chave: "ano", titulo: "Ano", obrigatorio: true, ajuda: "Ano com 4 dígitos.", largura: 8 },
-  { chave: "valor", titulo: "Valor (AKZ)", obrigatorio: true, ajuda: `Valor pago, maior que zero (referência: ${VALOR_QUOTA_PADRAO}).`, largura: 14 },
+  { chave: "valor", titulo: "Valor (AKZ)", obrigatorio: true, ajuda: "Valor pago, maior que zero (referência: valor da quota definido na Central de Configurações).", largura: 14 },
   { chave: "dataPagamento", titulo: "Data de Pagamento", obrigatorio: true, ajuda: "Data (dd/mm/aaaa); não pode ser futura.", largura: 16, data: true },
 ];
 

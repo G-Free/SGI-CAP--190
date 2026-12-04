@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
+import { useConfiguracoes } from "../config/ConfigProvider";
 import React, { useState } from "react";
 import { UserSession, AppNotification } from "../types";
 import { LogOut, User, Bell, CheckCheck, Trash2, Sun, Moon, KeyRound } from "lucide-react";
@@ -81,6 +82,7 @@ export function MplaCrestSvg({ className = "w-12 h-14" }: { className?: string }
 
 // Unified Official CAP-190 Brand Logo Component (combines Crest, Bold Name with Yellow Star in 'A' and Location tag)
 export function Cap190BrandLogo({ className = "" }: { className?: string }) {
+  const localBrand = useConfiguracoes().instituicao_local;
   return (
     <div className={`flex items-center gap-2.5 ${className}`} id="cap-190-official-brand-logo">
       {/* The beautiful MPLA Crest */}
@@ -106,7 +108,7 @@ export function Cap190BrandLogo({ className = "" }: { className?: string }) {
         
         {/* DISTRICT/LOCATION Box */}
         <div className="mt-0.5 bg-black text-[#F9D71C] border border-[#F9D71C] px-1.5 py-0.5 rounded text-[8px] sm:text-[9px] font-black uppercase tracking-widest leading-none">
-          INGOMBOTA
+          {localBrand}
         </div>
       </div>
     </div>
@@ -124,6 +126,7 @@ export function Header({
   onToggleTheme
 }: HeaderProps) {
   const [isOpen, setIsOpen] = useState(false);
+  const cfg = useConfiguracoes();
   const unreadCount = notifications.filter(n => !n.read).length;
 
   return (
@@ -133,10 +136,10 @@ export function Header({
         <div className="flex items-center gap-3">
           <span className="font-sans font-black tracking-widest">EN <span className="text-[#F9D71C]">PT</span></span>
           <span className="text-white/30 font-light">|</span>
-          <span className="text-white/90 uppercase tracking-widest hidden sm:inline-block">Comité de Acção do Partido (CAP 190)</span>
+          <span className="text-white/90 uppercase tracking-widest hidden sm:inline-block">{cfg.instituicao_nome} ({cfg.instituicao_sigla})</span>
         </div>
         <div className="flex items-center gap-3.5">
-          <span className="text-[9px] text-white/80 font-black uppercase tracking-wider hidden md:inline-block">Unidade • Trabalho • Disciplina</span>
+          <span className="text-[9px] text-white/80 font-black uppercase tracking-wider hidden md:inline-block">{cfg.instituicao_lema}</span>
           <span className="text-white/30 font-light hidden md:inline-block">|</span>
           <div className="flex items-center gap-1 text-[#F9D71C] font-black tracking-widest">
             <span>MPLA SEMPRE!</span>
@@ -158,18 +161,18 @@ export function Header({
               {/* Title block - hidden on smaller screens, shown on desktop */}
               <div className="hidden lg:block text-left leading-tight pl-3 border-l border-zinc-200">
                 <h2 className="text-[10px] text-zinc-800 font-black tracking-widest uppercase">
-                  COMITÉ DE ACÇÃO DO PARTIDO
+                  {cfg.instituicao_nome}
                 </h2>
                 <p className="text-[8px] text-zinc-400 font-bold uppercase tracking-wider mt-0.5">
-                  Unidade, Trabalho e Disciplina
+                  {cfg.instituicao_lema}
                 </p>
               </div>
             </div>
 
             {/* Mobile indicator for Location */}
             <div className="text-right leading-none md:hidden shrink-0 pr-1">
-              <span className="text-[10px] font-black text-[#C8102E] block uppercase tracking-wide">CAP-190</span>
-              <span className="text-[8px] text-zinc-500 block font-mono">INGOMBOTA</span>
+              <span className="text-[10px] font-black text-[#C8102E] block uppercase tracking-wide">{cfg.instituicao_sigla}</span>
+              <span className="text-[8px] text-zinc-500 block font-mono uppercase">{cfg.instituicao_local}</span>
             </div>
           </div>
 
@@ -179,7 +182,7 @@ export function Header({
             {/* Slogan pill (hidden on mobile to avoid clutter, visible on tablet/desktop) */}
             <div className="hidden sm:flex items-center gap-1.5 bg-rose-50 px-2.5 py-1.5 rounded-md border border-rose-100 shadow-xs shrink-0">
               <span className="text-[9px] text-[#C8102E] font-black tracking-wide uppercase">
-                A força do povo, a força do futuro!
+                {cfg.instituicao_slogan}
               </span>
             </div>
 
@@ -324,8 +327,8 @@ export function Header({
                 <path strokeLinecap="round" strokeLinejoin="round" d="M19 21V5a2 2 0 00-2-2H7a2 2 0 00-2 2v16m14 0h2m-2 0h-5m-9 0H3m2 0h5M9 7h1m-1 4h1m4-4h1m-1 4h1m-5 10v-5a1 1 0 011-1h2a1 1 0 011 1v5m-4 0h4" />
               </svg>
               <div className="text-left leading-none">
-                <span className="text-[10px] font-black text-zinc-800 block">CAP-190</span>
-                <span className="text-[8px] font-mono text-zinc-400 uppercase tracking-wider block">Ingombota - Luanda</span>
+                <span className="text-[10px] font-black text-zinc-800 block">{cfg.instituicao_sigla}</span>
+                <span className="text-[8px] font-mono text-zinc-400 uppercase tracking-wider block">{cfg.instituicao_local} - {cfg.instituicao_provincia}</span>
               </div>
             </div>
 

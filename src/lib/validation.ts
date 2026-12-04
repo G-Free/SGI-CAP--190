@@ -1,5 +1,6 @@
 /** Validações de formulário (espelham as restrições da base de dados). */
 import type { Militante, QuotaPayment } from "../types";
+import { config } from "./configRuntime";
 
 export const TELEFONE_RE = /^\+?[0-9 ]{9,20}$/;
 export const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
@@ -51,11 +52,12 @@ export function validarQuotas(lote: NovaQuota[], existentes: QuotaPayment[], hoj
   return Array.from(new Set(erros));
 }
 
-export const PASSWORD_MIN = 12;
+/** Tamanho mínimo da password (Central de Configurações → Segurança). */
+export const passwordMin = () => config("password_min");
 
 /** Regras mínimas de password (espelham as definições recomendadas do Supabase). */
 export function validarNovaPassword(p1: string, p2: string): string | null {
-  if (p1.length < PASSWORD_MIN) return `A password deve ter pelo menos ${PASSWORD_MIN} caracteres.`;
+  if (p1.length < passwordMin()) return `A password deve ter pelo menos ${passwordMin()} caracteres.`;
   if (!/[a-z]/.test(p1) || !/[A-Z]/.test(p1) || !/[0-9]/.test(p1) || !/[^A-Za-z0-9]/.test(p1)) {
     return "Use maiúsculas, minúsculas, números e pelo menos um símbolo.";
   }

@@ -9,6 +9,8 @@ import React, { useMemo, useRef, useState } from "react";
 import { AlertTriangle, CheckCircle2, Download, FileSpreadsheet, Loader2, Upload, X, XCircle } from "lucide-react";
 import { useData, type ResultadoImportacao } from "../../data/DataProvider";
 import { usePode } from "../../auth/sessao";
+import { useListaReferencia } from "../../config/ConfigProvider";
+import { CARGOS } from "../../lib/importacao";
 import { prepararMilitantes, prepararQuotas, type LinhaPreparada } from "../../lib/importacao";
 import { gerarModeloMilitantes, gerarModeloQuotas, lerFicheiro, type TipoImportacao } from "../../lib/modelosExcel";
 import { buildCsv, downloadCsv } from "../../lib/csv";
@@ -33,6 +35,7 @@ const POR_PAGINA = 100;
 export function ImportacaoView({ onAddNotification }: Props) {
   const data = useData();
   const pode = usePode();
+  const cargos = useListaReferencia("cargos", CARGOS);
   const tipos = useMemo(
     () => (["militantes", "quotas"] as TipoImportacao[]).filter(t => pode(t === "militantes" ? "militantes.editar" : "quotas.registar")),
     [pode],
@@ -70,7 +73,7 @@ export function ImportacaoView({ onAddNotification }: Props) {
   const descarregarModelo = async () => {
     setAGerar(true);
     try {
-      if (tipo === "militantes") await gerarModeloMilitantes();
+      if (tipo === "militantes") await gerarModeloMilitantes(cargos);
       else await gerarModeloQuotas(data.militants);
     } catch (e) {
       onAddNotification({ type: "error", title: "Erro ao gerar o modelo", message: (e as Error).message });

@@ -155,3 +155,27 @@ on conflict (chave) do update set valor = excluded.valor;
 
 Deploy da função: `supabase functions deploy notificacoes --no-verify-jwt` (a função valida o utilizador ou o segredo do agendamento).
 
+
+## 11. Central de Configurações
+
+Menu **Configurações**, com as permissões `configuracoes.ver`, `configuracoes.gerir` e `configuracoes.aprovar`. Um único sítio para todos os parâmetros do SGI:
+
+| Categoria | Conteúdo | Origem |
+|---|---|---|
+| Geral e institucional | Nome da aplicação e da estrutura, sigla, localidade, lema, slogan, contactos, website, mensagem institucional, copyright | Novo (antes fixo no código) |
+| Utilizadores e acessos | Resumo e atalho para Utilizadores (contas, perfis, matriz de permissões, 2FA) | Reutilizado |
+| Quotas e campanha | Valor da quota, início da cobrança (ambos críticos), campanha activa e concluída; resumo e atalho para a regra de partilha | Integrado |
+| Notificações e comunicações | Resumo e atalho para Comunicações | Reutilizado |
+| Idioma e regionalização | País, idioma, fuso horário, moeda, formatos (fixos nesta versão) | Só consulta |
+| Aparência | Tema predefinido, tamanho do texto | Novo |
+| Segurança e privacidade | Exigir 2FA, tamanho mínimo da palavra-passe, fim de sessão por inactividade, aprovação de alterações críticas | Integrado/novo |
+| Relatórios | Cabeçalho e assinaturas dos PDF, separador do CSV | Novo (antes fixo) |
+| Funcionalidades | Activar ou desactivar módulos, por perfil, com activação agendada e modo experimental; os dados nunca são apagados | Novo |
+| Tabelas de referência | Cargos, bairros, sectores e zonas (usados na ficha do militante e nos modelos Excel) | Novo |
+| Integrações | Estado das APIs e das tarefas agendadas (`pg_cron`) | Novo |
+| Manutenção | Modo de manutenção (aplicado no servidor), versão, verificação de integridade, cópias de segurança | Novo |
+| Histórico e aprovações | Versões com valor anterior e novo, filtros, exportação CSV, restauro, aprovação a quatro olhos, exportação e importação em JSON | Novo |
+
+**Alterações críticas.** Quando há outro utilizador com `configuracoes.aprovar`, ficam pendentes até ele as aprovar; quem propõe não pode aprovar. Se não houver segundo aprovador, a alteração é aplicada e fica assinalada no histórico, para o sistema nunca ficar bloqueado.
+
+**Modo de manutenção.** Só quem gere ou aprova configurações mantém acesso aos dados, e a regra é aplicada nas próprias funções de autorização da base de dados.

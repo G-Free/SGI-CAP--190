@@ -17,6 +17,11 @@ export const ROTULO_TABELA: Record<string, string> = {
   canais_comunicacao: "Canais de comunicação",
   modelos_notificacao: "Mensagens automáticas",
   mensagens: "Comunicações",
+  fornecedores_comunicacao: "Fornecedores de comunicações",
+  parametros_notificacoes: "Parâmetros das notificações",
+  alteracoes_configuracao: "Aprovações de configurações",
+  funcionalidades: "Funcionalidades",
+  listas_referencia: "Tabelas de referência",
 };
 
 export const ROTULO_OPERACAO: Record<string, string> = {

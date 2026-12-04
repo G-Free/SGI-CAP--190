@@ -3,6 +3,7 @@
  *  - Escapa aspas e separadores.
  *  - Neutraliza injecção de fórmulas (=, +, -, @, tab, CR) ao abrir no Excel/LibreOffice.
  */
+import { config } from "./configRuntime";
 
 const FORMULA_PREFIX = /^[=+\-@\t\r]/;
 
@@ -20,7 +21,7 @@ export function sanitizeCsvCell(value: unknown): string {
   return s;
 }
 
-export function buildCsv(headers: string[], rows: unknown[][], separator = ";"): string {
+export function buildCsv(headers: string[], rows: unknown[][], separator: string = config("csv_separador")): string {
   return [headers, ...rows].map(r => r.map(sanitizeCsvCell).join(separator)).join("\n");
 }
 

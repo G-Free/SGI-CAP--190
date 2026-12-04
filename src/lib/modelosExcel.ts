@@ -100,13 +100,15 @@ async function descarregar(wb: Livro, nome: string) {
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-export async function gerarModeloMilitantes(): Promise<void> {
+/** @param cargos lista de cargos da Central de Configurações (tabelas de referência). */
+export async function gerarModeloMilitantes(cargos?: string[]): Promise<void> {
   const Excel = await carregarExcel();
   const wb = new Excel.Workbook();
   wb.creator = "SGI CAP-190";
   const ws = wb.addWorksheet("Militantes");
-  cabecalho(ws, COLUNAS_MILITANTES);
-  validacoes(wb, ws, COLUNAS_MILITANTES);
+  const colunas = COLUNAS_MILITANTES.map(c => (c.chave === "cargo" && cargos?.length ? { ...c, lista: cargos } : c));
+  cabecalho(ws, colunas);
+  validacoes(wb, ws, colunas);
   // Linha de exemplo (apagar antes de importar).
   const ex = ws.insertRow(2, {
     nome: EXEMPLO, numeroCartao: "CAP190/0001", telefone: "+244 923 000 000",
@@ -123,7 +125,7 @@ export async function gerarModeloMilitantes(): Promise<void> {
     "As datas devem estar no formato dd/mm/aaaa. Os campos com lista têm uma seta para escolher o valor.",
     `Máximo de ${MAX_LINHAS} linhas por ficheiro. As fotografias não são importadas (podem ser adicionadas depois na ficha).`,
     "No ecrã «Importar» verá, antes de gravar, as linhas válidas e os erros de cada linha. Só as linhas válidas são gravadas.",
-  ], COLUNAS_MILITANTES);
+  ], colunas);
   await descarregar(wb, "modelo_importacao_militantes.xlsx");
 }
 

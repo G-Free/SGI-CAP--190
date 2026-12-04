@@ -22,7 +22,7 @@ import { useData } from "../data/DataProvider";
 import { regrasDoMes } from "../lib/mappers";
 import { usePode } from "../auth/sessao";
 import { currentMonth, currentYear, todayISO, yearOptions } from "../lib/dates";
-import { mesesEmFalta, VALOR_QUOTA_PADRAO } from "../lib/quotas";
+import { mesesEmFalta, valorQuotaPadrao } from "../lib/quotas";
 
 interface RelatoriosViewProps {
   militants: Militante[];
@@ -156,7 +156,7 @@ export function RelatoriosView({ militants, payments }: RelatoriosViewProps) {
       const meses = mesesEmFalta(m, payments, anoRelatorio, mesReferencia)
         .filter(mes => mesFilter === "Todos" || mes === parseInt(mesFilter, 10));
       if (meses.length > 0) {
-        map.set(m.id, { totalDivida: meses.length * VALOR_QUOTA_PADRAO, mesesDevidos: meses });
+        map.set(m.id, { totalDivida: meses.length * valorQuotaPadrao(), mesesDevidos: meses });
       }
     });
     return map;

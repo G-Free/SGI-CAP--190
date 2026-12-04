@@ -242,7 +242,7 @@ select testes.esperar_erro($q$update public.profiles set deve_alterar_password =
 -- 10. Perfis configuráveis
 -- ---------------------------------------------------------------------------
 select testes.como(:'admin', 'aal2');
-select testes.afirmar((select count(*) from public.permissoes) = 21, 'catálogo de permissões visível');
+select testes.afirmar((select count(*) from public.permissoes) = 24, 'catálogo de permissões visível');
 select testes.afirmar(exists (select 1 from public.perfil_permissoes pp join public.perfis p on p.id = pp.perfil_id
                                 where p.sistema and pp.permissao = 'dados.importar'), 'Administrador pode importar');
 select public.registar_importacao('militantes', 3, 1);
@@ -377,6 +377,101 @@ select testes.afirmar((select custo from public.custos_fornecedores(extract(year
 select public.guardar_fornecedor(:'forn_at', '{"nome":"Africa''s Talking — CAP-190","tipo_api":"africastalking","canais":["SMS"],"estado":"Suspenso"}');
 select testes.afirmar((select modo_teste from public.canais_comunicacao where canal = 'SMS'), 'fornecedor suspenso põe o canal em modo de teste');
 select testes.esperar_erro(format($q$select public.guardar_canal('SMS', %L, true, false, '', '{}', 100)$q$, :'forn_at'), 'fornecedor suspenso não envia a sério');
+
+-- ---------------------------------------------------------------------------
+-- 13. Central de Configurações
+-- ---------------------------------------------------------------------------
+select testes.como(:'admin', 'aal2');
+select testes.afirmar(public.definir_configuracao('instituicao_local', '"Maianga"') = 'APLICADA', 'parâmetro simples aplicado');
+select testes.afirmar((select origem = 'central' and valor_anterior = '"Ingombota"' from public.configuracoes_versoes where chave = 'instituicao_local' order by id desc limit 1),
+  'versão registada com valor anterior');
+select testes.afirmar(public.definir_configuracao('instituicao_local', '"Maianga"') = 'SEM_ALTERACAO', 'sem alteração não cria versão');
+select testes.esperar_erro($q$select public.definir_configuracao('contacto_email', '"nao-e-email"')$q$, 'email validado');
+select testes.esperar_erro($q$select public.definir_configuracao('valor_quota_padrao', '0')$q$, 'mínimo validado');
+select testes.esperar_erro($q$select public.definir_configuracao('tema_predefinido', '"roxo"')$q$, 'valor fora da lista recusado');
+select testes.esperar_erro($q$select public.definir_configuracao('inicio_cobranca', '"2026-13"')$q$, 'mês validado');
+select testes.esperar_erro($q$select public.definir_configuracao('beneficiarios_partilha', '[]')$q$, 'parâmetro gerido noutro ecrã');
+select testes.esperar_erro($q$select public.definir_configuracao('nao_existe', '1')$q$, 'parâmetro desconhecido');
+update public.configuracoes set valor = '"Pirata"' where chave = 'app_nome';
+select testes.afirmar((select valor from public.configuracoes where chave = 'app_nome') = '"SGI CAP-190"', 'parâmetros novos não se alteram directamente');
+select testes.afirmar(public.definir_configuracao('valor_quota_padrao', '11000') = 'APLICADA', 'crítico sem segundo aprovador é aplicado');
+select testes.afirmar((select origem from public.configuracoes_versoes where chave = 'valor_quota_padrao' order by id desc limit 1) = 'central_sem_aprovador',
+  'e fica assinalado no histórico');
+select testes.afirmar(public.configuracoes_publicas() ? 'instituicao_nome' and not (public.configuracoes_publicas() ? 'valor_quota_padrao'),
+  'configurações públicas não incluem parâmetros de negócio');
+
+-- Segundo aprovador
+select public.guardar_perfil(null, 'Aprovador', 'Aprova alterações críticas', false, array['configuracoes.ver', 'configuracoes.aprovar']) as perfil_aprov \gset
+select public.definir_perfil(:'novo', :'perfil_aprov', true);
+select testes.afirmar(public.definir_configuracao('valor_quota_padrao', '12000', 'Novo valor aprovado em assembleia') = 'PENDENTE', 'crítico fica pendente');
+select testes.afirmar((select valor from public.configuracoes where chave = 'valor_quota_padrao') = '11000', 'valor só muda depois de aprovado');
+select testes.esperar_erro($q$select public.definir_configuracao('valor_quota_padrao', '13000')$q$, 'uma alteração pendente por parâmetro');
+select testes.esperar_erro(format($q$select public.decidir_alteracao_configuracao(%L, true)$q$,
+  (select id from public.alteracoes_configuracao where chave = 'valor_quota_padrao' and estado = 'PENDENTE')), 'quem propõe não aprova');
+select testes.como(:'novo');
+select public.decidir_alteracao_configuracao((select id from public.alteracoes_configuracao where chave = 'valor_quota_padrao' and estado = 'PENDENTE'), true, 'Conforme acta');
+select testes.afirmar((select valor from public.configuracoes where chave = 'valor_quota_padrao') = '12000', 'aprovação aplica o valor');
+select testes.afirmar((select aprovado_por = :'novo' and origem = 'aprovacao' from public.configuracoes_versoes where chave = 'valor_quota_padrao' order by id desc limit 1),
+  'versão indica quem aprovou');
+select testes.esperar_erro($q$select public.definir_configuracao('app_nome', '"X"')$q$, 'aprovador sem gerir não altera');
+select testes.como(:'admin', 'aal2');
+select public.definir_configuracao('inicio_cobranca', '"2026-03"');
+select testes.como(:'novo');
+select public.decidir_alteracao_configuracao((select id from public.alteracoes_configuracao where chave = 'inicio_cobranca' and estado = 'PENDENTE'), false, 'Sem fundamento');
+select testes.afirmar((select valor from public.configuracoes where chave = 'inicio_cobranca') = '"2026-01"', 'rejeição mantém o valor');
+select testes.como(:'admin', 'aal2');
+select testes.afirmar(public.restaurar_predefinido('valor_quota_padrao') = 'PENDENTE', 'restaurar predefinido de crítico também exige aprovação');
+select public.cancelar_alteracao_configuracao((select id from public.alteracoes_configuracao where chave = 'valor_quota_padrao' and estado = 'PENDENTE'));
+select testes.afirmar(public.restaurar_versao_configuracao((select min(id) from public.configuracoes_versoes where chave = 'instituicao_local')) = 'APLICADA', 'restaurar versão anterior');
+select testes.afirmar((select valor from public.configuracoes where chave = 'instituicao_local') = '"Ingombota"', 'valor anterior reposto');
+
+-- Funcionalidades
+select testes.afirmar('importar' = any (public.minhas_funcionalidades()), 'funcionalidade activa por omissão');
+select public.guardar_funcionalidade('importar', false, false, '{}', null, null);
+select public.guardar_funcionalidade('crescimento', true, true, '{}', null, null);
+select public.guardar_funcionalidade('relatorios', true, false, '{}', now() + interval '1 day', null);
+select testes.afirmar(not ('importar' = any (public.minhas_funcionalidades())), 'funcionalidade desligada');
+select testes.afirmar(not ('relatorios' = any (public.minhas_funcionalidades())), 'activação agendada ainda não está em vigor');
+select testes.afirmar('crescimento' = any (public.minhas_funcionalidades()), 'experimental visível para quem gere');
+select testes.esperar_erro($q$select public.guardar_funcionalidade('relatorios', true, false, '{}', now(), now() - interval '1 day')$q$, 'período de activação coerente');
+select testes.como(:'sec');
+select testes.afirmar(not ('crescimento' = any (public.minhas_funcionalidades())), 'experimental escondida dos restantes');
+select testes.esperar_erro($q$select public.guardar_funcionalidade('importar', true, false, '{}', null, null)$q$, 'secretário não gere funcionalidades');
+select testes.esperar_erro($q$select public.definir_configuracao('app_nome', '"X"')$q$, 'secretário não altera configurações');
+select testes.afirmar((select count(*) from public.configuracoes_versoes) = 0, 'secretário não vê o histórico de configurações');
+select testes.afirmar((select count(*) from public.listas_referencia where lista = 'cargos') >= 14, 'listas de referência legíveis');
+select testes.como(:'admin', 'aal2');
+select public.guardar_funcionalidade('importar', true, false, '{}', null, null);
+select public.guardar_funcionalidade('relatorios', true, false, '{}', null, null);
+
+-- Tabelas de referência
+select public.guardar_item_lista(null, 'bairros', 'Ingombota', 1, true);  -- (na migração entram os bairros já usados)
+select public.guardar_item_lista(null, 'bairros', 'Maianga', 10, true);
+select testes.esperar_erro($q$select public.guardar_item_lista(null, 'bairros', ' maianga ', 1, true)$q$, 'valores únicos por lista');
+select testes.esperar_erro(format($q$select public.eliminar_item_lista(%L)$q$,
+  (select id from public.listas_referencia where lista = 'bairros' and valor = 'Ingombota')), 'valor em uso não se elimina');
+select public.eliminar_item_lista((select id from public.listas_referencia where lista = 'bairros' and valor = 'Maianga'));
+select testes.afirmar(not exists (select 1 from public.listas_referencia where valor = 'Maianga'), 'valor sem uso eliminado');
+
+-- Manutenção
+select public.definir_configuracao('modo_manutencao', 'true', 'Actualização');
+select testes.como(:'novo');
+select public.decidir_alteracao_configuracao((select id from public.alteracoes_configuracao where chave = 'modo_manutencao' and estado = 'PENDENTE'), true);
+select testes.como(:'sec');
+select testes.afirmar((select count(*) from public.militantes) = 0, 'em manutenção os restantes perfis não acedem aos dados');
+select testes.afirmar((select perfil from public.minha_sessao()) = 'Secretário', 'em manutenção a sessão continua identificada');
+select testes.como(:'admin', 'aal2');
+select testes.afirmar((select count(*) from public.militantes) > 0, 'em manutenção quem gere continua a trabalhar');
+select testes.afirmar((select count(*) from public.verificar_integridade()) >= 8, 'verificação de integridade');
+reset role;
+select testes.afirmar(public.valor_quota_padrao() = 12000 and public.inicio_cobranca() = date '2026-01-01', 'servidor usa os parâmetros de quotas configurados');
+set role authenticated;
+select testes.afirmar((select count(*) from public.tarefas_agendadas()) = 0, 'tarefas agendadas (sem pg_cron localmente)');
+select public.definir_configuracao('modo_manutencao', 'false');
+select testes.como(:'novo');
+select public.decidir_alteracao_configuracao((select id from public.alteracoes_configuracao where chave = 'modo_manutencao' and estado = 'PENDENTE'), true);
+select testes.como(:'sec');
+select testes.afirmar((select count(*) from public.militantes) > 0, 'fim da manutenção repõe o acesso');
 
 reset role;
 \echo 'Todos os testes de segurança da base de dados passaram.'
