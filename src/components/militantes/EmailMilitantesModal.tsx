@@ -1,6 +1,7 @@
-// Simulador de envio de mensagens aos militantes.
+// Envio de emails de cobrança aos militantes (pela fila de Comunicações).
 import { X, Check, Mail } from "lucide-react";
 import type { MilitantesVM } from "./useMilitantesView";
+import { descreverResultado, enviarMensagens } from "../../lib/notificacoes";
 
 export function EmailMilitantesModal({ vm }: { vm: MilitantesVM }) {
   const { emailBody, emailSubject, formatAKZ, getOverdueMonths, isEmailModalOpen, isSendingEmail, militants, onAddNotification, selectedEmailRecipient, setEmailBody, setEmailSubject, setIsEmailModalOpen, setIsSendingEmail, setSelectedEmailRecipient } = vm;
@@ -15,7 +16,7 @@ export function EmailMilitantesModal({ vm }: { vm: MilitantesVM }) {
               <div className="flex items-center gap-2">
                 <Mail className="w-5 h-5 text-yellow-400 shrink-0" />
                 <span className="text-xs font-black tracking-widest uppercase text-yellow-400">
-                  Simulador de Envio de Notificação por Email
+                  Envio de Notificação de Cobrança por Email
                 </span>
               </div>
               <button 
@@ -30,7 +31,7 @@ export function EmailMilitantesModal({ vm }: { vm: MilitantesVM }) {
             {/* Modal Body */}
             <div className="p-6 space-y-4 text-xs font-semibold text-zinc-700">
               <p className="text-zinc-500 font-bold leading-relaxed">
-                Este simulador permite estruturar e registar mensagens de cobrança para militantes com quotas em atraso superior a 3 meses. O envio gera um registo de log no histórico de notificações do CAP-190.
+                Envie mensagens de cobrança por email a militantes com quotas em atraso superior a 3 meses. Cada envio fica registado em Comunicações → Mensagens.
               </p>
 
               {/* Recipient Selector */}
@@ -112,11 +113,11 @@ Comissão Executiva do CAP-190`);
                 />
               </div>
 
-              {/* Simulated Delivery Note */}
+              {/* Nota sobre o envio */}
               <div className="bg-zinc-50 border border-zinc-200 rounded-lg p-3 text-[10px] text-zinc-500 font-bold space-y-1">
-                <span className="text-zinc-700 font-extrabold uppercase tracking-wider block">Nota de Simulação SMTP:</span>
+                <span className="text-zinc-700 font-extrabold uppercase tracking-wider block">Como é enviado:</span>
                 <p className="leading-normal">
-                  Ao confirmar, o sistema enviará um payload simulado, disparando o webhook de registo do CAP-190 e inserindo um log permanente no histórico de notificações do sistema para fins de auditoria interna.
+                  O email sai pelo fornecedor configurado em Comunicações → Canais e APIs. Se o canal Email estiver em modo de teste, a mensagem fica registada como «simulada» e não é entregue.
                 </p>
               </div>
 
@@ -134,28 +135,20 @@ Comissão Executiva do CAP-190`);
                 <button
                   type="button"
                   disabled={isSendingEmail || !emailSubject.trim() || !emailBody.trim()}
-                  onClick={() => {
+                  onClick={async () => {
+                    const ids = selectedEmailRecipient === "all"
+                      ? militants.filter(m => m.estado === "Activo" && getOverdueMonths(m) > 3).map(m => m.id)
+                      : selectedEmailRecipient ? [selectedEmailRecipient.id] : [];
+                    if (ids.length === 0) return;
                     setIsSendingEmail(true);
-                    setTimeout(() => {
-                      if (onAddNotification) {
-                        if (selectedEmailRecipient === "all") {
-                          onAddNotification({
-                            type: "warning",
-                            title: "Notificação em Lote Simulada",
-                            message: `Disparo de notificações de cobrança por email realizado para todos os militantes activos em atraso crítico de quotas.`
-                          });
-                        } else if (selectedEmailRecipient) {
-                          onAddNotification({
-                            type: "success",
-                            title: `Email de Cobrança: ${selectedEmailRecipient.nome}`,
-                            message: `Simulação de e-mail enviada para ${selectedEmailRecipient.nome} (${selectedEmailRecipient.email || "sem e-mail corporativo cadastrado"}). Assunto: "${emailSubject}"`
-                          });
-                        }
-                      }
-                      setIsSendingEmail(false);
-                      setIsEmailModalOpen(false);
-                      alert("Simulação de envio efetuada com sucesso! O registo foi inserido no histórico de notificações do CAP-190.");
-                    }, 1200);
+                    const r = await enviarMensagens(ids, "EMAIL", emailSubject, emailBody);
+                    setIsSendingEmail(false);
+                    onAddNotification?.({
+                      type: r.erro ? "warning" : "success",
+                      title: r.erro ? "Emails de cobrança não enviados" : "Emails de cobrança enviados",
+                      message: descreverResultado(r),
+                    });
+                    if (!r.erro) setIsEmailModalOpen(false);
                   }}
                   className="px-5 py-2 bg-red-700 hover:bg-red-800 text-white rounded-lg font-black shadow-sm transition-colors cursor-pointer flex items-center gap-1.5 disabled:opacity-50 disabled:cursor-not-allowed"
                   id="send-email-submit"
@@ -171,7 +164,7 @@ Comissão Executiva do CAP-190`);
                   ) : (
                     <>
                       <Check className="w-4 h-4 text-yellow-400" />
-                      <span>Confirmar e Enviar Simulador</span>
+                      <span>Confirmar e Enviar</span>
                     </>
                   )}
                 </button>

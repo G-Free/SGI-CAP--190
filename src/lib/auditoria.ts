@@ -14,6 +14,9 @@ export const ROTULO_TABELA: Record<string, string> = {
   utilizadores: "Gestão de utilizadores",
   exportacao: "Exportações",
   importacao: "Importações (Excel)",
+  canais_comunicacao: "Canais de comunicação",
+  modelos_notificacao: "Mensagens automáticas",
+  mensagens: "Comunicações",
 };
 
 export const ROTULO_OPERACAO: Record<string, string> = {
@@ -22,6 +25,9 @@ export const ROTULO_OPERACAO: Record<string, string> = {
   DELETE: "Eliminação",
   EXPORT: "Exportação",
   IMPORT: "Importação",
+  ENVIO_MANUAL: "Envio de mensagens",
+  CHAVE_DEFINIDA: "Chave API definida",
+  CHAVE_REMOVIDA: "Chave API removida",
   CRIAR_UTILIZADOR: "Conta criada",
   REPOR_PASSWORD: "Password reposta",
   REPOR_MFA: "2.º factor reposto",

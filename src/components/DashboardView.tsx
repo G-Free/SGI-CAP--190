@@ -42,6 +42,7 @@ import { useData, type NovaQuotaInput } from "../data/DataProvider";
 import { usePode } from "../auth/sessao";
 import { currentMonth as mesCorrente, currentYear as anoCorrente, todayISO, MONTHS_FULL } from "../lib/dates";
 import { emFaltaNoMes, idade, VALOR_QUOTA_PADRAO } from "../lib/quotas";
+import { descreverResultado, enviarMensagens } from "../lib/notificacoes";
 
 interface DashboardViewProps {
   militants: Militante[];
@@ -277,19 +278,27 @@ Secretariado do CAP-190`);
     setIsBdayModalOpen(true);
   };
 
-  const handleSendBdayMessage = () => {
-    if (onAddNotification && selectedBdayMilitante) {
-      onAddNotification({
-        type: "success",
-        title: "Parabéns Enviados",
-        message: `Mensagem de aniversário enviada para ${selectedBdayMilitante.nome} via ${msgChannel.toUpperCase()}.`
-      });
-    }
+  const [isSendingBday, setIsSendingBday] = useState(false);
+  const [bdayResultado, setBdayResultado] = useState("");
+
+  // Envio real pela fila de Comunicações (canal SMS ou Email configurado).
+  const handleSendBdayMessage = async () => {
+    if (!selectedBdayMilitante) return;
+    setIsSendingBday(true);
+    const r = await enviarMensagens([selectedBdayMilitante.id], msgChannel === "email" ? "EMAIL" : "SMS", msgSubject, msgBody);
+    setIsSendingBday(false);
+    onAddNotification?.({
+      type: r.erro ? "warning" : "success",
+      title: r.erro ? "Felicitações não enviadas" : "Parabéns enviados",
+      message: r.erro ? r.erro : `${selectedBdayMilitante.nome}: ${descreverResultado(r)}`,
+    });
+    if (r.erro) return;
+    setBdayResultado(descreverResultado(r));
     setIsMessageSent(true);
     setTimeout(() => {
       setIsBdayModalOpen(false);
       setIsMessageSent(false);
-    }, 2000);
+    }, 2500);
   };
 
   return (
@@ -1374,7 +1383,7 @@ Secretariado do CAP-190`);
                   </div>
                   <h4 className="text-sm font-black text-emerald-800 uppercase tracking-wider">Parabéns Enviados com Sucesso!</h4>
                   <p className="text-[11px] text-zinc-500 font-bold max-w-xs leading-relaxed">
-                    A sua mensagem de felicitações foi registada no diário de actividades do Comité CAP-190 e disparada via {msgChannel.toUpperCase()}.
+                    Mensagem enviada via {msgChannel.toUpperCase()}: {bdayResultado} Consulte o estado em Comunicações.
                   </p>
                 </div>
               ) : (
@@ -1457,8 +1466,9 @@ Secretariado do CAP-190`);
                     </button>
                     <button
                       type="button"
-                      onClick={handleSendBdayMessage}
-                      className="px-4 py-2 bg-red-700 hover:bg-red-800 text-white font-black text-xs rounded shadow-xs flex items-center gap-1.5 cursor-pointer transition-all"
+                      onClick={() => void handleSendBdayMessage()}
+                      disabled={isSendingBday}
+                      className="px-4 py-2 disabled:opacity-50 bg-red-700 hover:bg-red-800 text-white font-black text-xs rounded shadow-xs flex items-center gap-1.5 cursor-pointer transition-all"
                       id="send-bday-msg-btn"
                     >
                       <Send className="w-3.5 h-3.5 text-yellow-400" />

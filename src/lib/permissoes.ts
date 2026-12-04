@@ -12,6 +12,7 @@ export const PERMISSOES = [
   "indicadores.ver",
   "relatorios.cadastrais", "relatorios.financeiros",
   "utilizadores.gerir", "auditoria.ver", "dados.importar",
+  "notificacoes.ver", "notificacoes.enviar", "notificacoes.configurar",
 ] as const;
 
 export type Permissao = (typeof PERMISSOES)[number];
@@ -27,6 +28,7 @@ const MODULOS: { tab: ActiveTab; qualquer: Permissao[] }[] = [
   { tab: "RELATORIOS", qualquer: ["relatorios.cadastrais", "relatorios.financeiros"] },
   { tab: "UTILIZADORES", qualquer: ["utilizadores.gerir"] },
   { tab: "AUDITORIA", qualquer: ["auditoria.ver"] },
+  { tab: "COMUNICACOES", qualquer: ["notificacoes.ver", "notificacoes.enviar", "notificacoes.configurar"] },
   { tab: "INSTRUCOES", qualquer: [] },
 ];
 
