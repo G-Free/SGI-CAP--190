@@ -39,6 +39,7 @@ import {
 } from "recharts";
 import { Militante, QuotaPayment, AppNotification, ActiveTab } from "../types";
 import { useData, type NovaQuotaInput } from "../data/DataProvider";
+import { usePode } from "../auth/sessao";
 import { currentMonth as mesCorrente, currentYear as anoCorrente, todayISO, MONTHS_FULL } from "../lib/dates";
 import { emFaltaNoMes, idade, VALOR_QUOTA_PADRAO } from "../lib/quotas";
 
@@ -114,6 +115,7 @@ export function DashboardView({
   }, [militants, payments]);
 
   const { campanhaActiva: campanhaEleitoralActiva, campanhaConcluida } = useData();
+  const pode = usePode();
   const [quickPayAlvo, setQuickPayAlvo] = useState<Militante | null>(null);
 
   const voterStats = useMemo(() => {
@@ -721,7 +723,7 @@ Secretariado do CAP-190`);
 
                         <div className="flex items-center gap-1.5 shrink-0">
                           {/* Quick Pay Action button */}
-                          {(userRole === "Administrador" || userRole === "Tesoureiro") && <button
+                          {pode("quotas.registar") && <button
                             onClick={() => setQuickPayAlvo(m)}
                             className="px-2 py-1 bg-zinc-950 hover:bg-zinc-900 hover:text-yellow-400 text-white font-black text-[9px] rounded transition-all cursor-pointer flex items-center gap-1 shrink-0 shadow-sm"
                             id={`quick-pay-${m.id}`}

@@ -20,16 +20,16 @@ import {
   UserCog,
   ScrollText
 } from "lucide-react";
-import { ActiveTab, UserRole } from "../types";
-import { TABS_POR_PERFIL } from "../lib/permissoes";
+import { ActiveTab } from "../types";
 
 interface SidebarProps {
   activeTab: ActiveTab;
   setActiveTab: (tab: ActiveTab) => void;
-  userRole?: string;
+  /** Módulos a que o perfil tem acesso (ver tabsPermitidas). */
+  permitidas: ActiveTab[];
 }
 
-export function Sidebar({ activeTab, setActiveTab, userRole = "Administrador" }: SidebarProps) {
+export function Sidebar({ activeTab, setActiveTab, permitidas }: SidebarProps) {
   const [isCollapsed, setIsCollapsed] = useState(true);
 
   // Keep the menu minimized by default; the user opens it explicitly.
@@ -55,7 +55,7 @@ export function Sidebar({ activeTab, setActiveTab, userRole = "Administrador" }:
     { id: "UTILIZADORES" as ActiveTab, label: "UTILIZADORES", icon: UserCog },
     { id: "AUDITORIA" as ActiveTab, label: "AUDITORIA", icon: ScrollText },
     { id: "INSTRUCOES" as ActiveTab, label: "INSTRUÇÕES", icon: HelpCircle },
-  ].filter(item => TABS_POR_PERFIL[(userRole as UserRole)]?.includes(item.id) ?? false);
+  ].filter(item => permitidas.includes(item.id));
 
 
   return (

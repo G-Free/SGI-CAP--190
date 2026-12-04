@@ -1,4 +1,5 @@
 // Estado, dados derivados e acções do módulo (view-model). Gerado a partir de MilitantesView.tsx.
+import { usePode } from "../../auth/sessao";
 import React, { useState, useMemo } from "react";
 import { Militante, MilitanteEstado } from "../../types";
 import { useData } from "../../data/DataProvider";
@@ -95,7 +96,8 @@ export function useMilitantesView({
 
   const [motivoEliminacao, setMotivoEliminacao] = useState("");
 
-  const podeEliminar = userRole === "Administrador";
+  const pode = usePode();
+  const podeEliminar = pode("militantes.eliminar");
 
   const anoActual = currentYear();
 
@@ -351,7 +353,7 @@ export function useMilitantesView({
     }
   };
 
-  const isReadOnly = userRole === "Tesoureiro";
+  const isReadOnly = !pode("militantes.editar");
 
   const handleExportFilteredPDF = () => {
     const doc = new jsPDF();

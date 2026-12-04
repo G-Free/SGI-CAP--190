@@ -1,11 +1,13 @@
 // Edge Function: gestão de utilizadores do SGI CAP-190.
 //
 // Acções (POST JSON { accao, ... }):
-//   criar           { email, nome, role }      → cria conta com password temporária
+//   criar           { email, nome, perfil_id } → cria conta com password temporária
+//   alterar_email   { utilizador, email }      → muda o email de acesso
 //   repor_password  { utilizador }             → nova password temporária
 //   repor_mfa       { utilizador }             → remove os factores TOTP
 //
-// Só um Administrador activo e com 2.º factor (aal2) pode chamar esta função.
+// Só quem tem a permissão «utilizadores.gerir» (com 2.º factor, se o perfil o
+// exigir) pode chamar esta função.
 // A password temporária é devolvida UMA vez ao Administrador e o utilizador é
 // obrigado a trocá-la no primeiro acesso. Tudo fica em public.audit_log.
 import { createClient } from "npm:@supabase/supabase-js@2";
@@ -16,7 +18,6 @@ const CORS = {
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
 
-const PERFIS = ["Administrador", "Tesoureiro", "Secretário"];
 const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 
 function json(body: unknown, status = 200) {
@@ -59,7 +60,7 @@ Deno.serve(async (req: Request) => {
 
     const { data: eAdmin, error: erroPerfil } = await chamador.rpc("e_administrador");
     if (erroPerfil || eAdmin !== true) {
-      return json({ error: "Só o Administrador, com verificação em dois passos, pode gerir utilizadores." }, 403);
+      return json({ error: "O seu perfil não permite gerir utilizadores (ou falta a verificação em dois passos)." }, 403);
     }
 
     const admin = createClient(url, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!, { auth: { persistSession: false } });
@@ -78,10 +79,11 @@ Deno.serve(async (req: Request) => {
       case "criar": {
         const email = String(body.email ?? "").trim().toLowerCase();
         const nome = String(body.nome ?? "").trim();
-        const role = String(body.role ?? "");
+        const perfilId = String(body.perfil_id ?? "");
         if (!EMAIL_RE.test(email)) return json({ error: "Email inválido." }, 400);
         if (nome.length < 2 || nome.length > 120) return json({ error: "Nome inválido." }, 400);
-        if (!PERFIS.includes(role)) return json({ error: "Perfil inválido." }, 400);
+        const { data: perfil } = await admin.from("perfis").select("id,nome").eq("id", perfilId).maybeSingle();
+        if (!perfil) return json({ error: "Perfil inválido." }, 400);
 
         const password = gerarPassword();
         const { data, error } = await admin.auth.admin.createUser({
@@ -96,12 +98,29 @@ Deno.serve(async (req: Request) => {
         }
         const { error: erroUpd } = await admin
           .from("profiles")
-          .update({ nome, role, activo: true, deve_alterar_password: true })
+          .update({ nome, perfil_id: perfil.id, activo: true, deve_alterar_password: true })
           .eq("id", data.user.id);
         if (erroUpd) return json({ error: "Conta criada, mas falhou a atribuição do perfil." }, 500);
 
-        await auditar("CRIAR_UTILIZADOR", data.user.id, { email, nome, role });
+        await auditar("CRIAR_UTILIZADOR", data.user.id, { email, nome, perfil: perfil.nome });
         return json({ id: data.user.id, email, password_temporaria: password });
+      }
+
+      case "alterar_email": {
+        const id = String(body.utilizador ?? "");
+        const email = String(body.email ?? "").trim().toLowerCase();
+        if (!EMAIL_RE.test(email)) return json({ error: "Email inválido." }, 400);
+        const { data: antes } = await admin.from("profiles").select("email").eq("id", id).maybeSingle();
+        if (!antes) return json({ error: "Utilizador não encontrado." }, 404);
+        if (antes.email === email) return json({ ok: true });
+        const { error } = await admin.auth.admin.updateUserById(id, { email, email_confirm: true });
+        if (error) {
+          const duplicado = /already|registered|exists/i.test(error.message ?? "");
+          return json({ error: duplicado ? "Já existe uma conta com este email." : "Não foi possível alterar o email." }, 400);
+        }
+        await admin.from("profiles").update({ email }).eq("id", id);
+        await auditar("ALTERAR_EMAIL", id, { email_anterior: antes.email, email });
+        return json({ ok: true });
       }
 
       case "repor_password": {

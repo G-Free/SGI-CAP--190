@@ -10,7 +10,8 @@ import type { Session } from "@supabase/supabase-js";
 import { ShieldAlert, ShieldCheck, KeyRound, LogOut } from "lucide-react";
 import { supabase, mensagemErro } from "../lib/supabase";
 import { LoginScreen } from "../components/LoginScreen";
-import type { UserRole, UserSession } from "../types";
+import type { UserSession } from "../types";
+import { varianteVisual } from "../lib/permissoes";
 import { PASSWORD_MIN, validarNovaPassword } from "../lib/validation";
 
 const INACTIVIDADE_MS = 30 * 60 * 1000; // 30 minutos
@@ -41,16 +42,23 @@ export function AuthGate({ theme, onToggleTheme, children }: Props) {
       setEstado({ tipo: "sem-sessao" });
       return;
     }
-    const { data: perfil, error } = await supabase
-      .from("profiles")
-      .select("id,nome,email,role,activo,deve_alterar_password")
-      .eq("id", session.user.id)
-      .maybeSingle();
-    if (error || !perfil || !perfil.role || !perfil.activo) {
+    const { data: linhas, error } = await supabase.rpc("minha_sessao");
+    const perfil = Array.isArray(linhas) ? linhas[0] : null;
+    if (error || !perfil || !perfil.perfil_id || !perfil.activo) {
       setEstado({ tipo: "sem-perfil", email: session.user.email ?? "" });
       return;
     }
-    const user: UserSession = { id: perfil.id, nome: perfil.nome, email: perfil.email, role: perfil.role as UserRole };
+    const permissoes: string[] = perfil.permissoes ?? [];
+    const user: UserSession = {
+      id: perfil.id,
+      nome: perfil.nome,
+      email: perfil.email,
+      perfil: perfil.perfil,
+      perfilId: perfil.perfil_id,
+      permissoes,
+      exigeMfa: !!perfil.exige_mfa,
+      role: varianteVisual(permissoes),
+    };
 
     const { data: mfaOk } = await supabase.rpc("mfa_satisfeito");
     if (mfaOk === false) {
@@ -228,7 +236,7 @@ function RegistoMfa({ user, onConcluido, onSair }: { user: UserSession; onConclu
       <ShieldCheck className="w-8 h-8 text-emerald-500" />
       <h2 className="text-lg font-black text-white uppercase">Activar segundo factor</h2>
       <p className="text-xs text-zinc-400">
-        O perfil <strong className="text-zinc-200">{user.role}</strong> tem acesso a dados financeiros e pessoais sensíveis.
+        O perfil <strong className="text-zinc-200">{user.perfil}</strong> tem acesso a dados financeiros e pessoais sensíveis.
         Leia o código QR com uma aplicação autenticadora (Google Authenticator, Microsoft Authenticator, Authy…).
       </p>
       {factor ? (

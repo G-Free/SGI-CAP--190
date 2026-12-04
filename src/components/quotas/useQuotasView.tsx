@@ -1,4 +1,5 @@
 // Estado, dados derivados e acções do módulo (view-model). Gerado a partir de QuotasView.tsx.
+import { usePode } from "../../auth/sessao";
 import React, { useState, useMemo } from "react";
 
 import { Beneficiario } from "../../types";
@@ -29,11 +30,13 @@ export function useQuotasView({
 
   const approvals = data.approvals;
 
-  const podeEditarBeneficiarios = userRole === "Administrador";
+  const pode = usePode();
+  const podeEditarBeneficiarios = pode("partilha.configurar");
+  const podeEstornar = pode("quotas.estornar");
 
-  const saveBeneficiarios = (newBenefs: Beneficiario[]) => {
-    if (!podeEditarBeneficiarios) return;
-    void data.setSetting("beneficiarios_partilha", newBenefs);
+  const saveBeneficiarios = async (newBenefs: Beneficiario[]): Promise<boolean> => {
+    if (!podeEditarBeneficiarios) return false;
+    return data.setSetting("beneficiarios_partilha", newBenefs);
   };
 
   const [selectedReportMonth, setSelectedReportMonth] = useState<number | null>(null);
@@ -220,6 +223,8 @@ export function useQuotasView({
   const handleToggle = (id: string) => {
     const p = payments.find(pay => pay.id === id);
     if (!p) return;
+    if (p.pago && !podeEstornar) return;
+    if (!p.pago && !pode("quotas.registar")) return;
     const details = {
       militante: p.militanteNome,
       ref: `${MONTHS_FULL[p.mes - 1]} / ${p.ano}`,
@@ -304,7 +309,7 @@ export function useQuotasView({
     return filteredMilitantesForMatrix.slice(start, start + matrixPageSize);
   }, [filteredMilitantesForMatrix, matrixPage]);
 
-  const isReadOnly = userRole === "Secretário";
+  const isReadOnly = !pode("quotas.registar") && !pode("quotas.estornar");
 
   const handleMatrixCellClick = (militanteId: string, mesNum: number) => {
     if (isReadOnly) return; // Prevent any modifications in read-only mode
@@ -492,6 +497,8 @@ export function useQuotasView({
     onAddPayment,
     onEstornarPayment,
     userRole,
+    pode,
+    podeEstornar,
     userSession
   };
 }

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { descreverOperacao, diferencas, resumir } from "./auditoria";
 import { validarNovaPassword } from "./validation";
-import { TABS_POR_PERFIL, MATRIZ_PERMISSOES, PERFIS } from "./permissoes";
+import { PERMISSOES, tabsPermitidas, varianteVisual } from "./permissoes";
 import type { RegistoAuditoria } from "../types";
 
 const base: RegistoAuditoria = {
@@ -39,12 +39,29 @@ describe("Password", () => {
 });
 
 describe("Permissões", () => {
-  it("só o Administrador vê Utilizadores e Auditoria", () => {
-    expect(TABS_POR_PERFIL.Administrador).toEqual(expect.arrayContaining(["UTILIZADORES", "AUDITORIA"]));
-    expect(TABS_POR_PERFIL.Tesoureiro).not.toContain("UTILIZADORES");
-    expect(TABS_POR_PERFIL.Secretário).not.toContain("AUDITORIA");
+  const tes = ["militantes.ver", "quotas.ver", "quotas.registar", "quotas.estornar", "partilha.elaborar", "relatorios.financeiros"];
+  const sec = ["militantes.ver", "militantes.editar", "quotas.ver", "actividades.ver", "relatorios.cadastrais"];
+  it("menus dependem das permissões", () => {
+    expect(tabsPermitidas([...PERMISSOES])).toEqual(expect.arrayContaining(["UTILIZADORES", "AUDITORIA", "QUOTAS"]));
+    expect(tabsPermitidas(tes)).toEqual(["DASHBOARD", "MILITANTES", "QUOTAS", "RELATORIOS", "INSTRUCOES"]);
+    expect(tabsPermitidas(sec)).toEqual(["DASHBOARD", "MILITANTES", "PLANEAMENTO", "RELATORIOS", "INSTRUCOES"]);
+    expect(tabsPermitidas(["auditoria.ver"])).toEqual(["DASHBOARD", "AUDITORIA", "INSTRUCOES"]);
   });
-  it("matriz cobre os três perfis em todas as linhas", () => {
-    for (const l of MATRIZ_PERMISSOES) for (const p of PERFIS) expect(l.acesso[p]).toBeDefined();
+  it("variante visual de perfis personalizados", () => {
+    expect(varianteVisual([...PERMISSOES])).toBe("Administrador");
+    expect(varianteVisual(tes)).toBe("Tesoureiro");
+    expect(varianteVisual(sec)).toBe("Secretário");
+    expect(varianteVisual(["auditoria.ver"])).toBe("Secretário");
+  });
+});
+
+import { validarPartilha } from "../components/quotas/EditorPartilha";
+describe("Partilha", () => {
+  it("exige soma de 100% com inteiros e nomes únicos", () => {
+    expect(validarPartilha([{ id: "a", nome: "CAP", percentagem: 85 }, { id: "b", nome: "Central", percentagem: 15 }])).toBeNull();
+    expect(validarPartilha([{ id: "a", nome: "CAP", percentagem: 90 }])).toMatch(/100%/);
+    expect(validarPartilha([{ id: "a", nome: "CAP", percentagem: 50.5 }, { id: "b", nome: "X1", percentagem: 49.5 }])).toMatch(/inteiras/);
+    expect(validarPartilha([{ id: "a", nome: "CAP", percentagem: 50 }, { id: "b", nome: "cap", percentagem: 50 }])).toMatch(/mesmo nome/);
+    expect(validarPartilha([])).toMatch(/pelo menos/);
   });
 });

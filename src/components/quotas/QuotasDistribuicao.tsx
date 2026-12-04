@@ -1,6 +1,8 @@
 // Distribuição mensal de receitas: regras de partilha e balanço por mês.
 import { Check, TrendingUp, FileText, AlertTriangle } from "lucide-react";
 import { MONTHS_FULL } from "./comum";
+import { regrasDoMes } from "../../lib/mappers";
+import { EditorPartilha } from "./EditorPartilha";
 import type { QuotasVM } from "./useQuotasView";
 
 export function QuotasDistribuicao({ vm }: { vm: QuotasVM }) {
@@ -46,31 +48,8 @@ export function QuotasDistribuicao({ vm }: { vm: QuotasVM }) {
                 </span>
               </div>
 
-              {/* List of Beneficiaries - read-only to satisfy requirement */}
-              <div className="space-y-3">
-                {beneficiarios.filter(b => b.percentagem > 0).map((b) => {
-                  return (
-                    <div key={b.id} className="flex items-center justify-between gap-2 bg-zinc-50 p-2.5 rounded border border-zinc-200">
-                      <div className="leading-tight flex-1">
-                        <span className="text-xs font-bold text-zinc-800 block">{b.nome}</span>
-                      </div>
-                      <div className="flex items-center gap-2 shrink-0">
-                        <div className="relative w-16">
-                          <input
-                            type="number"
-                            min="0"
-                            max="100"
-                            disabled
-                            value={b.percentagem}
-                            className="w-full text-right pr-4 py-1 text-xs font-bold border border-zinc-200 rounded font-mono bg-zinc-100 text-zinc-500 cursor-not-allowed"
-                          />
-                          <span className="absolute right-1 top-1.5 text-[9px] text-zinc-400 font-bold">%</span>
-                        </div>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
+              {/* Beneficiários e percentagens (editáveis com a permissão partilha.configurar) */}
+              <EditorPartilha beneficiarios={beneficiarios} podeEditar={podeEditarBeneficiarios} onGuardar={saveBeneficiarios} />
 
                 {/* O formulário manual de adição de destinatários está inativo para preservar a estabilidade das regras de partilha estatutárias */}
 
@@ -312,7 +291,7 @@ export function QuotasDistribuicao({ vm }: { vm: QuotasVM }) {
                         .filter(p => p.pago && p.mes === monthNum && p.ano === yearNum)
                         .reduce((sum, p) => sum + p.valor, 0);
 
-                      const totalPercent = beneficiarios.reduce((sum, b) => sum + b.percentagem, 0);
+                      const totalPercent = regrasDoMes(approvals, monthNum, yearNum, beneficiarios).reduce((sum, b) => sum + b.percentagem, 0);
                       const distributed = Math.round(collected * (totalPercent / 100));
                       const saldo = collected - distributed;
 

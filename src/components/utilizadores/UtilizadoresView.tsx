@@ -4,15 +4,15 @@
  *  - criar conta (password temporária mostrada uma única vez)
  *  - alterar perfil / activar / desactivar / corrigir nome
  *  - repor password e 2.º factor
- *  - matriz de permissões por perfil
+ *  - matriz de permissões editável e perfis personalizados (EditorPerfis)
  */
 import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   UserPlus, ShieldCheck, ShieldOff, KeyRound, RefreshCw, Copy, Check, X, Pencil, Search, Lock,
 } from "lucide-react";
 import { supabase, mensagemErro } from "../../lib/supabase";
-import { MATRIZ_PERMISSOES, PERFIS } from "../../lib/permissoes";
-import type { UserRole, UserSession, UtilizadorGestao } from "../../types";
+import { EditorPerfis } from "./EditorPerfis";
+import type { PerfilAcesso, PermissaoCatalogo, UserSession, UtilizadorGestao } from "../../types";
 
 type Notify = (n: { type: "success" | "info" | "warning" | "error"; title: string; message: string }) => void;
 
@@ -41,6 +41,8 @@ const dataHora = (iso: string | null) =>
 
 export function UtilizadoresView({ userSession, onAddNotification }: Props) {
   const [lista, setLista] = useState<UtilizadorGestao[]>([]);
+  const [perfis, setPerfis] = useState<PerfilAcesso[]>([]);
+  const [catalogo, setCatalogo] = useState<PermissaoCatalogo[]>([]);
   const [aCarregar, setACarregar] = useState(true);
   const [erro, setErro] = useState<string | null>(null);
   const [pesquisa, setPesquisa] = useState("");
@@ -53,11 +55,23 @@ export function UtilizadoresView({ userSession, onAddNotification }: Props) {
 
   const carregar = useCallback(async () => {
     setACarregar(true);
-    const { data, error } = await supabase.rpc("listar_utilizadores");
-    if (error) setErro(mensagemErro(error));
+    const [u, p, pp, c] = await Promise.all([
+      supabase.rpc("listar_utilizadores"),
+      supabase.from("perfis").select("id,nome,descricao,exige_mfa,sistema").order("sistema", { ascending: false }).order("nome"),
+      supabase.from("perfil_permissoes").select("perfil_id,permissao"),
+      supabase.from("permissoes").select("codigo,modulo,descricao,ordem").order("ordem"),
+    ]);
+    const erroCarga = u.error ?? p.error ?? pp.error ?? c.error;
+    if (erroCarga) setErro(mensagemErro(erroCarga));
     else {
       setErro(null);
-      setLista((data ?? []) as UtilizadorGestao[]);
+      setLista((u.data ?? []) as UtilizadorGestao[]);
+      const porPerfil = new Map<string, string[]>();
+      for (const r of (pp.data ?? []) as { perfil_id: string; permissao: string }[]) {
+        porPerfil.set(r.perfil_id, [...(porPerfil.get(r.perfil_id) ?? []), r.permissao]);
+      }
+      setPerfis(((p.data ?? []) as Omit<PerfilAcesso, "permissoes">[]).map(x => ({ ...x, permissoes: porPerfil.get(x.id) ?? [] })));
+      setCatalogo((c.data ?? []) as PermissaoCatalogo[]);
     }
     setACarregar(false);
   }, []);
@@ -71,13 +85,19 @@ export function UtilizadoresView({ userSession, onAddNotification }: Props) {
 
   const resumo = useMemo(() => ({
     total: lista.length,
-    activos: lista.filter(u => u.activo && u.role).length,
-    semPerfil: lista.filter(u => !u.role).length,
-    semMfa: lista.filter(u => u.activo && (u.role === "Administrador" || u.role === "Tesoureiro") && !u.mfa_activo).length,
+    activos: lista.filter(u => u.activo && u.perfil_id).length,
+    semPerfil: lista.filter(u => !u.perfil_id).length,
+    semMfa: lista.filter(u => u.activo && u.exige_mfa && !u.mfa_activo).length,
   }), [lista]);
 
-  const definirPerfil = async (u: UtilizadorGestao, role: UserRole | null, activo: boolean) => {
-    const { error } = await supabase.rpc("definir_perfil", { p_utilizador: u.id, p_role: role, p_activo: activo });
+  const utilizadoresPorPerfil = useMemo(() => {
+    const m: Record<string, number> = {};
+    lista.forEach(u => { if (u.perfil_id) m[u.perfil_id] = (m[u.perfil_id] ?? 0) + 1; });
+    return m;
+  }, [lista]);
+
+  const definirPerfil = async (u: UtilizadorGestao, perfilId: string | null, activo: boolean) => {
+    const { error } = await supabase.rpc("definir_perfil", { p_utilizador: u.id, p_perfil: perfilId, p_activo: activo });
     if (error) {
       onAddNotification({ type: "error", title: "Erro ao actualizar utilizador", message: mensagemErro(error) });
       return;
@@ -85,7 +105,7 @@ export function UtilizadoresView({ userSession, onAddNotification }: Props) {
     onAddNotification({
       type: "info",
       title: "Utilizador actualizado",
-      message: `${u.nome}: ${activo ? (role ?? "sem perfil") : "conta desactivada"}.`,
+      message: `${u.nome}: ${activo ? (perfis.find(p => p.id === perfilId)?.nome ?? "sem perfil") : "conta desactivada"}.`,
     });
     await carregar();
   };
@@ -146,7 +166,7 @@ export function UtilizadoresView({ userSession, onAddNotification }: Props) {
         <Cartao titulo="Com acesso" valor={resumo.activos} />
         <Cartao titulo="Sem perfil" valor={resumo.semPerfil} alerta={resumo.semPerfil > 0} />
         <Cartao titulo="2.º factor por activar" valor={resumo.semMfa} alerta={resumo.semMfa > 0}
-          nota="Administrador e Tesoureiro activam no próximo acesso." />
+          nota="Perfis que o exigem activam no próximo acesso." />
       </div>
 
       <div className="flex gap-1 border-b border-zinc-200">
@@ -155,7 +175,7 @@ export function UtilizadoresView({ userSession, onAddNotification }: Props) {
             className={`px-4 py-2.5 text-xs font-black uppercase tracking-wider border-b-2 cursor-pointer ${
               aba === a ? "border-red-700 text-red-700" : "border-transparent text-zinc-500 hover:text-zinc-800"
             }`}>
-            {a === "CONTAS" ? "Contas de acesso" : "Matriz de permissões"}
+            {a === "CONTAS" ? "Contas de acesso" : "Perfis e permissões"}
           </button>
         ))}
       </div>
@@ -195,7 +215,7 @@ export function UtilizadoresView({ userSession, onAddNotification }: Props) {
                         <span className="font-extrabold text-zinc-900 flex items-center gap-1.5">
                           {u.nome}
                           {proprio && <span className="text-[9px] font-black text-zinc-400 uppercase">(eu)</span>}
-                          <button type="button" onClick={() => setAEditarNome(u)} title="Corrigir nome" aria-label={`Corrigir nome de ${u.nome}`}
+                          <button type="button" onClick={() => setAEditarNome(u)} title="Editar nome e email" aria-label={`Editar ${u.nome}`} id={`editar-utilizador-${u.id}`}
                             className="text-zinc-300 hover:text-zinc-700 cursor-pointer"><Pencil className="w-3 h-3" /></button>
                         </span>
                         <span className="text-[10px] font-mono text-zinc-500">{u.email}</span>
@@ -205,22 +225,22 @@ export function UtilizadoresView({ userSession, onAddNotification }: Props) {
                       </td>
                       <td className="py-3 px-4">
                         <select
-                          value={u.role ?? ""}
+                          value={u.perfil_id ?? ""}
                           disabled={proprio}
-                          onChange={e => void definirPerfil(u, (e.target.value || null) as UserRole | null, u.activo)}
+                          onChange={e => void definirPerfil(u, e.target.value || null, u.activo)}
                           className="px-2 py-1 text-xs font-bold border border-zinc-300 rounded bg-zinc-50 cursor-pointer disabled:cursor-not-allowed"
                           aria-label={`Perfil de ${u.nome}`}
                           id={`perfil-${u.id}`}
                         >
                           <option value="">— Sem acesso —</option>
-                          {PERFIS.map(p => <option key={p} value={p}>{p}</option>)}
+                          {perfis.map(p => <option key={p.id} value={p.id}>{p.nome}</option>)}
                         </select>
                       </td>
                       <td className="py-3 px-4">
                         <button
                           type="button"
                           disabled={proprio}
-                          onClick={() => void definirPerfil(u, u.role, !u.activo)}
+                          onClick={() => void definirPerfil(u, u.perfil_id, !u.activo)}
                           className={`px-2 py-0.5 rounded-full text-[9px] font-black uppercase border cursor-pointer disabled:cursor-not-allowed ${
                             u.activo ? "bg-emerald-50 text-emerald-700 border-emerald-200" : "bg-zinc-100 text-zinc-500 border-zinc-200"
                           }`}
@@ -263,15 +283,25 @@ export function UtilizadoresView({ userSession, onAddNotification }: Props) {
         </div>
       )}
 
-      {aba === "PERMISSOES" && <MatrizPermissoes />}
+      {aba === "PERMISSOES" && (
+        <EditorPerfis
+          perfis={perfis}
+          catalogo={catalogo}
+          utilizadoresPorPerfil={utilizadoresPorPerfil}
+          meuPerfilId={userSession.perfilId}
+          onAlterado={carregar}
+          onAddNotification={onAddNotification}
+        />
+      )}
 
       {novoAberto && (
         <NovoUtilizadorModal
+          perfis={perfis}
           onFechar={() => setNovoAberto(false)}
-          onCriado={async (email, password, nome, role) => {
+          onCriado={async (email, password, nome, perfilNome) => {
             setNovoAberto(false);
             setPasswordMostrada({ email, password });
-            onAddNotification({ type: "success", title: "Utilizador criado", message: `${nome} (${role}) pode agora entrar no sistema.` });
+            onAddNotification({ type: "success", title: "Utilizador criado", message: `${nome} (${perfilNome}) pode agora entrar no sistema.` });
             await carregar();
           }}
         />
@@ -280,11 +310,15 @@ export function UtilizadoresView({ userSession, onAddNotification }: Props) {
       {passwordMostrada && <PasswordTemporariaModal {...passwordMostrada} onFechar={() => setPasswordMostrada(null)} />}
 
       {aEditarNome && (
-        <EditarNomeModal
+        <EditarUtilizadorModal
           utilizador={aEditarNome}
           onFechar={() => setAEditarNome(null)}
-          onGuardado={async () => { setAEditarNome(null); await carregar(); }}
-          onErro={m => onAddNotification({ type: "error", title: "Erro ao alterar nome", message: m })}
+          onGuardado={async (msg) => {
+            setAEditarNome(null);
+            onAddNotification({ type: "success", title: "Utilizador actualizado", message: msg });
+            await carregar();
+          }}
+          onErro={m => onAddNotification({ type: "error", title: "Erro ao actualizar utilizador", message: m })}
         />
       )}
 
@@ -318,59 +352,15 @@ function Cartao({ titulo, valor, alerta, nota }: { titulo: string; valor: number
   );
 }
 
-const ROTULO_ACESSO = {
-  total: { texto: "Sim", classe: "bg-emerald-50 text-emerald-700 border-emerald-200" },
-  leitura: { texto: "Só leitura", classe: "bg-blue-50 text-blue-700 border-blue-200" },
-  parcial: { texto: "Parcial", classe: "bg-amber-50 text-amber-700 border-amber-200" },
-  nenhum: { texto: "Não", classe: "bg-zinc-50 text-zinc-400 border-zinc-200" },
-} as const;
-
-function MatrizPermissoes() {
-  return (
-    <div className="bg-white rounded-lg border border-zinc-200 shadow-sm overflow-hidden" id="matriz-permissoes">
-      <p className="p-4 text-xs font-bold text-zinc-500 border-b border-zinc-100">
-        Estas regras são aplicadas pela base de dados: mesmo que alguém altere a página no navegador, não consegue fazer
-        o que o seu perfil não permite. Para mudar o perfil de alguém, use o separador «Contas de acesso».
-      </p>
-      <div className="overflow-x-auto">
-        <table className="w-full text-xs">
-          <thead className="bg-zinc-950 text-white text-[10px] uppercase tracking-wider">
-            <tr>
-              <th className="text-left py-3 px-4">Operação</th>
-              {PERFIS.map(p => <th key={p} className="text-center py-3 px-4">{p}</th>)}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-zinc-100">
-            {MATRIZ_PERMISSOES.map(l => (
-              <tr key={l.operacao}>
-                <td className="py-2.5 px-4 font-bold text-zinc-800">
-                  {l.operacao}
-                  {l.nota && <span className="block text-[10px] font-semibold text-zinc-400">{l.nota}</span>}
-                </td>
-                {PERFIS.map(p => {
-                  const r = ROTULO_ACESSO[l.acesso[p]];
-                  return (
-                    <td key={p} className="py-2.5 px-4 text-center">
-                      <span className={`inline-block px-2 py-0.5 rounded-full text-[9px] font-black uppercase border ${r.classe}`}>{r.texto}</span>
-                    </td>
-                  );
-                })}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </div>
-  );
-}
-
-function NovoUtilizadorModal({ onFechar, onCriado }: {
+function NovoUtilizadorModal({ perfis, onFechar, onCriado }: {
+  perfis: PerfilAcesso[];
   onFechar: () => void;
-  onCriado: (email: string, password: string, nome: string, role: UserRole) => void | Promise<void>;
+  onCriado: (email: string, password: string, nome: string, perfil: string) => void | Promise<void>;
 }) {
   const [nome, setNome] = useState("");
   const [email, setEmail] = useState("");
-  const [role, setRole] = useState<UserRole>("Secretário");
+  const [perfilId, setPerfilId] = useState<string>(() => perfis.find(p => !p.sistema)?.id ?? perfis[0]?.id ?? "");
+  const perfil = perfis.find(p => p.id === perfilId);
   const [erro, setErro] = useState<string | null>(null);
   const [aGravar, setAGravar] = useState(false);
 
@@ -380,10 +370,11 @@ function NovoUtilizadorModal({ onFechar, onCriado }: {
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.trim())) { setErro("Email inválido."); return; }
     setAGravar(true);
     setErro(null);
-    const r = await gerir<{ email: string; password_temporaria: string }>({ accao: "criar", nome: nome.trim(), email: email.trim(), role });
+    if (!perfil) { setErro("Escolha um perfil."); return; }
+    const r = await gerir<{ email: string; password_temporaria: string }>({ accao: "criar", nome: nome.trim(), email: email.trim(), perfil_id: perfilId });
     setAGravar(false);
     if (r.erro || !r.data) { setErro(r.erro ?? "Erro."); return; }
-    await onCriado(r.data.email, r.data.password_temporaria, nome.trim(), role);
+    await onCriado(r.data.email, r.data.password_temporaria, nome.trim(), perfil.nome);
   };
 
   const campo = "w-full px-3 py-2 text-xs font-bold border border-zinc-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-red-600 bg-zinc-50";
@@ -399,12 +390,12 @@ function NovoUtilizadorModal({ onFechar, onCriado }: {
         <label className="block space-y-1"><span className="font-extrabold text-zinc-700">Email *</span>
           <input type="email" value={email} onChange={e => setEmail(e.target.value)} className={campo} id="novo-utilizador-email" /></label>
         <label className="block space-y-1"><span className="font-extrabold text-zinc-700">Perfil *</span>
-          <select value={role} onChange={e => setRole(e.target.value as UserRole)} className={campo} id="novo-utilizador-perfil">
-            {PERFIS.map(p => <option key={p} value={p}>{p}</option>)}
+          <select value={perfilId} onChange={e => setPerfilId(e.target.value)} className={campo} id="novo-utilizador-perfil">
+            {perfis.map(p => <option key={p.id} value={p.id}>{p.nome}</option>)}
           </select></label>
         <p className="text-[11px] font-semibold text-zinc-500">
           É gerada uma password temporária, que verá uma única vez. Entregue-a à pessoa por um meio seguro; no primeiro
-          acesso terá de definir a sua própria password{role !== "Secretário" ? " e activar a verificação em dois passos" : ""}.
+          acesso terá de definir a sua própria password{perfil?.exige_mfa ? " e activar a verificação em dois passos" : ""}.
         </p>
         {erro && <p className="text-red-700 font-bold" role="alert">{erro}</p>}
         <div className="flex justify-end gap-2 pt-1">
@@ -446,28 +437,56 @@ function PasswordTemporariaModal({ email, password, onFechar }: { email: string;
   );
 }
 
-function EditarNomeModal({ utilizador, onFechar, onGuardado, onErro }: {
+function EditarUtilizadorModal({ utilizador, onFechar, onGuardado, onErro }: {
   utilizador: UtilizadorGestao;
   onFechar: () => void;
-  onGuardado: () => void | Promise<void>;
+  onGuardado: (mensagem: string) => void | Promise<void>;
   onErro: (m: string) => void;
 }) {
   const [nome, setNome] = useState(utilizador.nome);
+  const [email, setEmail] = useState(utilizador.email);
+  const [aGravar, setAGravar] = useState(false);
+
   const guardar = async (e: React.FormEvent) => {
     e.preventDefault();
-    const { error } = await supabase.rpc("definir_nome_utilizador", { p_utilizador: utilizador.id, p_nome: nome });
-    if (error) { onErro(mensagemErro(error)); return; }
-    await onGuardado();
+    const nomeNovo = nome.trim();
+    const emailNovo = email.trim().toLowerCase();
+    if (nomeNovo.length < 2) { onErro("Indique o nome completo."); return; }
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(emailNovo)) { onErro("Email inválido."); return; }
+    setAGravar(true);
+    const mudancas: string[] = [];
+    if (nomeNovo !== utilizador.nome) {
+      const { error } = await supabase.rpc("definir_nome_utilizador", { p_utilizador: utilizador.id, p_nome: nomeNovo });
+      if (error) { setAGravar(false); onErro(mensagemErro(error)); return; }
+      mudancas.push("nome");
+    }
+    if (emailNovo !== utilizador.email.toLowerCase()) {
+      const r = await gerir({ accao: "alterar_email", utilizador: utilizador.id, email: emailNovo });
+      if (r.erro) { setAGravar(false); onErro(r.erro); return; }
+      mudancas.push("email (o próximo acesso usa o novo email)");
+    }
+    setAGravar(false);
+    if (mudancas.length === 0) { onFechar(); return; }
+    await onGuardado(`${nomeNovo}: alterado ${mudancas.join(" e ")}.`);
   };
+
+  const campo = "w-full px-3 py-2 text-xs font-bold border border-zinc-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-red-600 bg-zinc-50";
   return (
-    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4">
+    <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" id="modal-editar-utilizador">
       <form onSubmit={guardar} className="bg-white rounded-xl shadow-2xl max-w-sm w-full p-6 space-y-3 text-xs">
-        <h3 className="text-sm font-black uppercase text-zinc-900">Corrigir nome</h3>
-        <input value={nome} onChange={e => setNome(e.target.value)} maxLength={120}
-          className="w-full px-3 py-2 text-xs font-bold border border-zinc-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-red-600" />
+        <h3 className="text-sm font-black uppercase text-zinc-900">Editar utilizador</h3>
+        <label className="block space-y-1"><span className="font-extrabold text-zinc-700">Nome completo</span>
+          <input value={nome} onChange={e => setNome(e.target.value)} maxLength={120} className={campo} id="editar-utilizador-nome" /></label>
+        <label className="block space-y-1"><span className="font-extrabold text-zinc-700">Email de acesso</span>
+          <input type="email" value={email} onChange={e => setEmail(e.target.value)} className={campo} id="editar-utilizador-email" /></label>
+        <p className="text-[11px] font-semibold text-zinc-500">
+          Ao mudar o email, a pessoa passa a entrar com o novo endereço. A password e a verificação em dois passos mantêm-se.
+        </p>
         <div className="flex justify-end gap-2">
           <button type="button" onClick={onFechar} className="px-4 py-2 bg-zinc-100 hover:bg-zinc-200 rounded-lg font-black cursor-pointer">Cancelar</button>
-          <button className="px-4 py-2 bg-red-700 hover:bg-red-800 text-white rounded-lg font-black cursor-pointer">Guardar</button>
+          <button disabled={aGravar} id="editar-utilizador-guardar" className="px-4 py-2 bg-red-700 hover:bg-red-800 disabled:opacity-50 text-white rounded-lg font-black cursor-pointer">
+            {aGravar ? "A guardar…" : "Guardar"}
+          </button>
         </div>
       </form>
     </div>

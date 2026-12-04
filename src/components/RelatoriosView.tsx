@@ -19,6 +19,8 @@ import {
 import { Militante, QuotaPayment, UserRole } from "../types";
 import { generateReportPDF, generateMonthlySharePDF } from "../lib/pdfReportGenerator";
 import { useData } from "../data/DataProvider";
+import { regrasDoMes } from "../lib/mappers";
+import { usePode } from "../auth/sessao";
 import { currentMonth, currentYear, todayISO, yearOptions } from "../lib/dates";
 import { mesesEmFalta, VALOR_QUOTA_PADRAO } from "../lib/quotas";
 
@@ -35,13 +37,11 @@ const MONTHS_FULL = [
   "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"
 ];
 
-export function RelatoriosView({ militants, payments, userRole = "Administrador" }: RelatoriosViewProps) {
-  const [activeReport, setActiveReport] = useState<ReportType>(() => {
-    if (userRole === "Tesoureiro") {
-      return "BALANCO_FINANCEIRO";
-    }
-    return "LISTA_GERAL";
-  });
+export function RelatoriosView({ militants, payments }: RelatoriosViewProps) {
+  const pode = usePode();
+  const verCadastrais = pode("relatorios.cadastrais");
+  const verFinanceiros = pode("relatorios.financeiros");
+  const [activeReport, setActiveReport] = useState<ReportType>(() => (verCadastrais ? "LISTA_GERAL" : "BALANCO_FINANCEIRO"));
 
   // Report filter states
   const [bairroFilter, setBairroFilter] = useState("Todos");
@@ -208,10 +208,11 @@ export function RelatoriosView({ militants, payments, userRole = "Administrador"
       .filter(p => p.pago && p.mes === mNum && p.ano === yNum)
       .reduce((sum, p) => sum + p.valor, 0);
 
-    const totalPercent = beneficiarios.reduce((sum, b) => sum + b.percentagem, 0);
+    const regras = regrasDoMes(localApprovals, mNum, yNum, beneficiarios);
+    const totalPercent = regras.reduce((sum, b) => sum + b.percentagem, 0);
     const saldoPercent = Math.max(0, 100 - totalPercent);
 
-    const calculatedShares = beneficiarios.map(b => {
+    const calculatedShares = regras.map(b => {
       const shareVal = Math.round(totalArrecadado * (b.percentagem / 100));
       return {
         ...b,
@@ -431,7 +432,7 @@ export function RelatoriosView({ militants, payments, userRole = "Administrador"
             Tipos de Relatórios
           </span>
 
-          {(userRole === "Administrador" || userRole === "Secretário") && (
+          {verCadastrais && (
             <button
               onClick={() => setActiveReport("LISTA_GERAL")}
               className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left text-xs font-bold border transition-all cursor-pointer ${
@@ -449,7 +450,7 @@ export function RelatoriosView({ militants, payments, userRole = "Administrador"
             </button>
           )}
 
-          {(userRole === "Administrador" || userRole === "Tesoureiro") && (
+          {verFinanceiros && (
             <button
               onClick={() => setActiveReport("BALANCO_FINANCEIRO")}
               className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left text-xs font-bold border transition-all cursor-pointer ${
@@ -467,7 +468,7 @@ export function RelatoriosView({ militants, payments, userRole = "Administrador"
             </button>
           )}
 
-          {(userRole === "Administrador" || userRole === "Secretário") && (
+          {verCadastrais && (
             <button
               onClick={() => setActiveReport("INACTIVOS_SUSPENSOS")}
               className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left text-xs font-bold border transition-all cursor-pointer ${
@@ -485,7 +486,7 @@ export function RelatoriosView({ militants, payments, userRole = "Administrador"
             </button>
           )}
 
-          {(userRole === "Administrador" || userRole === "Tesoureiro" || userRole === "Secretário") && (
+          {(verCadastrais || verFinanceiros) && (
             <button
               onClick={() => setActiveReport("MILITANTES_DIVIDA")}
               className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left text-xs font-bold border transition-all cursor-pointer ${
@@ -503,7 +504,7 @@ export function RelatoriosView({ militants, payments, userRole = "Administrador"
             </button>
           )}
 
-          {(userRole === "Administrador" || userRole === "Tesoureiro" || userRole === "Secretário") && (
+          {(verCadastrais || verFinanceiros) && (
             <button
               onClick={() => setActiveReport("PARTILHA_MENSAL")}
               className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left text-xs font-bold border transition-all cursor-pointer ${

@@ -68,13 +68,38 @@ export type ActiveTab =
   | "UTILIZADORES"
   | "AUDITORIA";
 
+/** Variante visual dos ecrãs (derivada das permissões do perfil). */
 export type UserRole = "Administrador" | "Tesoureiro" | "Secretário";
 
 export interface UserSession {
   id: string;
   email: string;
   nome: string;
+  /** Nome do perfil atribuído (ex.: «Tesoureiro», ou um perfil personalizado). */
+  perfil: string;
+  perfilId: string;
+  /** Permissões do perfil (ver src/lib/permissoes.ts). */
+  permissoes: string[];
+  exigeMfa: boolean;
+  /** Variante visual dos ecrãs, derivada das permissões. */
   role: UserRole;
+}
+
+/** Perfil configurável (public.perfis) com as suas permissões. */
+export interface PerfilAcesso {
+  id: string;
+  nome: string;
+  descricao: string;
+  exige_mfa: boolean;
+  sistema: boolean;
+  permissoes: string[];
+}
+
+export interface PermissaoCatalogo {
+  codigo: string;
+  modulo: string;
+  descricao: string;
+  ordem: number;
 }
 
 /** Linha devolvida por public.listar_utilizadores() (só Administrador). */
@@ -82,12 +107,14 @@ export interface UtilizadorGestao {
   id: string;
   nome: string;
   email: string;
-  role: UserRole | null;
+  perfil_id: string | null;
+  perfil: string | null;
   activo: boolean;
   deve_alterar_password: boolean;
   criado_em: string;
   ultimo_acesso: string | null;
   mfa_activo: boolean;
+  exige_mfa: boolean;
 }
 
 /** Linha de public.audit_log. */
@@ -118,6 +145,8 @@ export interface ApprovalDetail {
 }
 
 export interface MonthApproval {
+  /** Percentagens em vigor quando o mês foi elaborado (ficam fixas para esse mês). */
+  regras?: Beneficiario[];
   elaborado?: ApprovalDetail;
   verificado?: ApprovalDetail;
   aprovado?: ApprovalDetail;

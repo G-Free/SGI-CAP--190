@@ -290,7 +290,7 @@ export function Header({
                   </div>
                   <div className="leading-none flex-1 min-w-[70px] max-w-[100px] truncate">
                     <span className="text-[9px] font-black text-zinc-800 block truncate uppercase">{userSession.nome}</span>
-                    <span className="text-[7px] font-black text-[#C8102E] uppercase tracking-wider block mt-0.5 truncate">{userSession.role}</span>
+                    <span className="text-[7px] font-black text-[#C8102E] uppercase tracking-wider block mt-0.5 truncate">{userSession.perfil}</span>
                   </div>
                   {onChangePassword && (
                     <button

@@ -1,7 +1,15 @@
 /** Conversão entre linhas da base de dados (snake_case) e tipos da interface. */
 import type {
-  Actividade, ApprovalsMap, EtapaAprovacao, Militante, QuotaPayment,
+  Actividade, ApprovalsMap, Beneficiario, EtapaAprovacao, Militante, QuotaPayment,
 } from "../types";
+
+/**
+ * Percentagens a usar na partilha de um mês: as guardadas na elaboração (se o
+ * mês já foi elaborado) ou, caso contrário, o modelo em vigor.
+ */
+export function regrasDoMes(approvals: ApprovalsMap, mes: number, ano: number, actuais: Beneficiario[]): Beneficiario[] {
+  return approvals[`${mes}-${ano}`]?.regras ?? actuais;
+}
 
 export interface MilitanteRow {
   id: string;
@@ -154,7 +162,10 @@ export function actividadeToRow(a: Omit<Actividade, "id">) {
   };
 }
 
-export interface AprovacaoRow { mes: number; ano: number; etapa: EtapaAprovacao; nome: string; assinado_por: string; assinado_em: string; }
+export interface AprovacaoRow {
+  mes: number; ano: number; etapa: EtapaAprovacao; nome: string; assinado_por: string; assinado_em: string;
+  regras?: Beneficiario[] | null;
+}
 export interface SubmissaoRow { mes: number; ano: number; submetido_em: string; }
 
 export function approvalsFromRows(aprovacoes: AprovacaoRow[], submissoes: SubmissaoRow[]): ApprovalsMap {
@@ -163,6 +174,7 @@ export function approvalsFromRows(aprovacoes: AprovacaoRow[], submissoes: Submis
     const k = `${a.mes}-${a.ano}`;
     map[k] = map[k] ?? {};
     map[k][a.etapa] = { nome: a.nome, data: a.assinado_em.slice(0, 10), assinado: true, assinadoPor: a.assinado_por };
+    if (a.etapa === "elaborado" && Array.isArray(a.regras)) map[k].regras = a.regras;
   }
   for (const s of submissoes) {
     const k = `${s.mes}-${s.ano}`;

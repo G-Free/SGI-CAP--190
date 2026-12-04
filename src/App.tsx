@@ -10,7 +10,8 @@ import { AuthGate, AlterarPasswordModal } from "./auth/AuthGate";
 import { DataProvider, useData, type NovaQuotaInput } from "./data/DataProvider";
 import { supabaseConfigured } from "./lib/supabase";
 import { MONTHS_FULL } from "./lib/dates";
-import { TABS_POR_PERFIL } from "./lib/permissoes";
+import { tabsPermitidas } from "./lib/permissoes";
+import { SessaoProvider } from "./auth/sessao";
 import type { ActiveTab, AppNotification, Militante, UserSession } from "./types";
 
 // Divisão de código: cada módulo é carregado só quando é aberto.
@@ -89,6 +90,7 @@ export default function App() {
     <>
       <AuthGate theme={theme} onToggleTheme={toggleTheme}>
         {(user, logout) => (
+          <SessaoProvider user={user}>
           <DataProvider session={user} notify={addNotification}>
             <Workspace
               user={user}
@@ -100,6 +102,7 @@ export default function App() {
               addNotification={addNotification}
             />
           </DataProvider>
+          </SessaoProvider>
         )}
       </AuthGate>
       <Toasts toasts={toasts} />
@@ -121,7 +124,7 @@ function Workspace({ user, logout, theme, toggleTheme, notifications, setNotific
   const data = useData();
   const [activeTab, setActiveTab] = useState<ActiveTab>("DASHBOARD");
   const [alterarPassword, setAlterarPassword] = useState(false);
-  const permitidas = TABS_POR_PERFIL[user.role];
+  const permitidas = tabsPermitidas(user.permissoes);
   const tab = permitidas.includes(activeTab) ? activeTab : "DASHBOARD";
   const notif = (n: { type: NotifType; title: string; message: string }) => addNotification(n.type, n.title, n.message);
 
@@ -198,7 +201,7 @@ function Workspace({ user, logout, theme, toggleTheme, notifications, setNotific
       />
 
       <div className="flex-1 flex flex-col md:flex-row min-h-0 relative" id="app-body">
-        <Sidebar activeTab={tab} setActiveTab={setActiveTab} userRole={user.role} />
+        <Sidebar activeTab={tab} setActiveTab={setActiveTab} permitidas={permitidas} />
 
         <main className="flex-1 p-4 md:p-6 lg:p-8 overflow-y-auto select-text bg-zinc-50/50" id="main-content">
           {data.loadError && (

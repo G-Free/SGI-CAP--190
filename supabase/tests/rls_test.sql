@@ -47,12 +47,15 @@ insert into auth.users (id, email, raw_user_meta_data) values
   ('00000000-0000-0000-0000-00000000000d', 'novo@teste.ao', '{}');
 
 select testes.afirmar((select count(*) from public.profiles) = 4, 'trigger cria um perfil por utilizador');
-select testes.afirmar((select role from public.profiles where email = 'novo@teste.ao') is null,
+select testes.afirmar((select perfil_id from public.profiles where email = 'novo@teste.ao') is null,
                       'novo utilizador fica sem perfil de acesso');
 
-update public.profiles set role = 'Administrador' where email = 'admin@teste.ao';
-update public.profiles set role = 'Tesoureiro'    where email = 'tesouraria@teste.ao';
-update public.profiles set role = 'Secretário'    where email = 'secretaria@teste.ao';
+update public.profiles set perfil_id = (select id from public.perfis where nome = 'Administrador') where email = 'admin@teste.ao';
+update public.profiles set perfil_id = (select id from public.perfis where nome = 'Tesoureiro')    where email = 'tesouraria@teste.ao';
+update public.profiles set perfil_id = (select id from public.perfis where nome = 'Secretário')    where email = 'secretaria@teste.ao';
+select id as perfil_admin from public.perfis where nome = 'Administrador' \gset
+select id as perfil_tes from public.perfis where nome = 'Tesoureiro' \gset
+select id as perfil_sec from public.perfis where nome = 'Secretário' \gset
 
 \set admin   '00000000-0000-0000-0000-00000000000a'
 \set tes     '00000000-0000-0000-0000-00000000000b'
@@ -84,7 +87,8 @@ select testes.esperar_erro($q$insert into public.militantes (nome, numero_cartao
 select testes.como(:'admin', 'aal1');
 select testes.esperar_erro($q$insert into public.militantes (nome, numero_cartao, telefone, data_admissao, consentimento_em)
   values ('Sem MFA', 'MFA-001', '923000000', current_date, now())$q$, 'admin sem 2.º factor não escreve');
-select testes.afirmar(public.current_app_role() = 'Administrador', 'admin sem MFA ainda conhece o seu perfil');
+select testes.afirmar((select perfil from public.minha_sessao()) = 'Administrador', 'admin sem MFA ainda conhece o seu perfil');
+select testes.afirmar((select count(*) from public.perfis) = 0, 'admin sem MFA não lê a tabela de perfis');
 
 -- ---------------------------------------------------------------------------
 -- 4. Militantes
@@ -190,8 +194,8 @@ select testes.esperar_erro($q$select public.estornar_quota((select id from publi
 -- 8. Perfis, configurações e auditoria
 -- ---------------------------------------------------------------------------
 select testes.como(:'sec');
-select testes.esperar_erro($q$update public.profiles set role = 'Administrador' where id = auth.uid()$q$, 'ninguém se promove a si próprio');
-select testes.esperar_erro($q$select public.definir_perfil(auth.uid(), 'Administrador', true)$q$, 'secretário não gere perfis');
+select testes.esperar_erro($q$update public.profiles set perfil_id = (select id from public.perfis where nome='Administrador') where id = auth.uid()$q$, 'ninguém se promove a si próprio');
+select testes.esperar_erro(format($q$select public.definir_perfil(auth.uid(), %L, true)$q$, :'perfil_admin'), 'secretário não gere perfis');
 update public.configuracoes set valor = 'false' where chave = 'exigir_mfa';
 select testes.afirmar((select valor from public.configuracoes where chave = 'exigir_mfa') = 'true'::jsonb,
   'secretário não desliga o MFA');
@@ -204,9 +208,9 @@ select testes.afirmar((select count(*) from public.audit_log) > 10, 'admin lê a
 select testes.afirmar((select count(*) from public.audit_log where tabela = 'exportacao') = 1, 'exportações ficam registadas');
 select testes.afirmar((select count(*) from public.audit_log where tabela = 'militantes' and dados_depois ? 'foto') = 0,
   'auditoria não copia fotografias');
-select testes.esperar_erro($q$select public.definir_perfil(auth.uid(), 'Secretário', true)$q$, 'admin não se despromove a si próprio');
-select public.definir_perfil(:'novo', 'Secretário', true);
-select testes.afirmar((select role from public.profiles where id = :'novo') = 'Secretário', 'admin atribui perfis');
+select testes.esperar_erro(format($q$select public.definir_perfil(auth.uid(), %L, true)$q$, :'perfil_sec'), 'admin não se despromove a si próprio');
+select public.definir_perfil(:'novo', :'perfil_sec', true);
+select testes.afirmar((select perfil_id from public.profiles where id = :'novo') = :'perfil_sec'::uuid, 'admin atribui perfis');
 
 -- ---------------------------------------------------------------------------
 -- 9. Gestão de utilizadores
@@ -233,6 +237,59 @@ select testes.afirmar((select deve_alterar_password from public.profiles where i
 select public.password_alterada();
 select testes.afirmar(not (select deve_alterar_password from public.profiles where id = auth.uid()), 'utilizador confirma troca de password');
 select testes.esperar_erro($q$update public.profiles set deve_alterar_password = false$q$, 'flag não é editável directamente');
+
+-- ---------------------------------------------------------------------------
+-- 10. Perfis configuráveis
+-- ---------------------------------------------------------------------------
+select testes.como(:'admin', 'aal2');
+select testes.afirmar((select count(*) from public.permissoes) = 17, 'catálogo de permissões visível');
+select testes.esperar_erro(format($q$select public.guardar_perfil(%L, 'Administrador', '', true, '{}')$q$, :'perfil_admin'),
+  'perfil Administrador não é editável');
+select testes.esperar_erro(format($q$select public.eliminar_perfil(%L)$q$, :'perfil_admin'), 'perfil Administrador não é eliminável');
+select testes.esperar_erro($q$select public.guardar_perfil(null, 'Inválido', '', false, array['nao.existe'])$q$, 'permissões desconhecidas recusadas');
+select public.guardar_perfil(null, 'Auditor', 'Só leitura da auditoria e militantes', false, array['auditoria.ver', 'militantes.ver']) as perfil_auditor \gset
+select testes.esperar_erro($q$select public.guardar_perfil(null, 'auditor', '', false, '{}')$q$, 'nomes de perfil únicos');
+reset role;
+insert into auth.users (id, email, raw_user_meta_data) values ('00000000-0000-0000-0000-0000000000e0', 'auditor@teste.ao', '{"nome":"Auditor"}');
+set role authenticated;
+select testes.como(:'admin', 'aal2');
+select public.definir_perfil('00000000-0000-0000-0000-0000000000e0', :'perfil_auditor', true);
+select testes.esperar_erro(format($q$select public.eliminar_perfil(%L)$q$, :'perfil_auditor'), 'não se elimina perfil com utilizadores');
+
+select testes.como('00000000-0000-0000-0000-0000000000e0');
+select testes.afirmar((select count(*) from public.audit_log) > 0, 'perfil novo com auditoria.ver lê a auditoria');
+select testes.afirmar((select count(*) from public.militantes) = 1, 'perfil novo com militantes.ver lê militantes');
+select testes.afirmar((select count(*) from public.quotas) = 0, 'perfil novo sem quotas.ver não lê quotas');
+select testes.esperar_erro($q$insert into public.militantes (nome, numero_cartao, telefone, data_admissao, consentimento_em)
+  values ('X Y', 'AUD-1', '923000000', current_date, now())$q$, 'perfil novo sem militantes.editar não cria');
+select testes.afirmar((select array_length(permissoes, 1) from public.minha_sessao()) = 2, 'minha_sessao() devolve as permissões');
+
+-- Editar o Tesoureiro: retirar estornos
+select testes.como(:'admin', 'aal2');
+select public.guardar_perfil(:'perfil_tes', 'Tesoureiro', 'sem estornos', true,
+  array['militantes.ver', 'quotas.ver', 'quotas.registar', 'partilha.elaborar', 'relatorios.financeiros']);
+select testes.como(:'tes', 'aal2');
+select testes.esperar_erro($q$select public.estornar_quota(gen_random_uuid(), 'teste')$q$, 'permissão retirada é aplicada de imediato');
+
+-- Percentagens de partilha
+select testes.como(:'tes', 'aal2');
+update public.configuracoes set valor = '[{"id":"a","nome":"Só A","percentagem":100}]' where chave = 'beneficiarios_partilha';
+select testes.afirmar((select jsonb_array_length(valor) from public.configuracoes where chave = 'beneficiarios_partilha') = 5,
+  'tesoureiro sem partilha.configurar não altera percentagens');
+select testes.como(:'admin', 'aal2');
+select testes.afirmar((select sum((b->>'percentagem')::int) from public.configuracoes, jsonb_array_elements(valor) b where chave = 'beneficiarios_partilha') = 100,
+  'modelo inicial corrigido para 100%');
+select testes.esperar_erro($q$update public.configuracoes set valor = '[{"id":"a","nome":"CAP","percentagem":90}]' where chave = 'beneficiarios_partilha'$q$,
+  'percentagens têm de somar 100%');
+select testes.esperar_erro($q$update public.configuracoes set valor = '[{"id":"a","nome":"CAP","percentagem":50.5},{"id":"b","nome":"Distrito","percentagem":49.5}]' where chave = 'beneficiarios_partilha'$q$,
+  'percentagens inteiras');
+update public.configuracoes set valor = '[{"id":"a","nome":"CAP-190","percentagem":85},{"id":"b","nome":"Comité Central","percentagem":15}]' where chave = 'beneficiarios_partilha';
+select testes.afirmar((select valor->0->>'percentagem' from public.configuracoes where chave = 'beneficiarios_partilha') = '85',
+  'admin altera percentagens válidas');
+select testes.como(:'tes', 'aal2');
+select public.assinar_distribuicao(6, 2026, 'elaborado');
+select testes.afirmar((select regras->0->>'percentagem' from public.aprovacoes_distribuicao where mes = 6 and ano = 2026 and etapa = 'elaborado') = '85',
+  'elaboração guarda as percentagens em vigor');
 
 reset role;
 \echo 'Todos os testes de segurança da base de dados passaram.'

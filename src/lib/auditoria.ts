@@ -8,7 +8,9 @@ export const ROTULO_TABELA: Record<string, string> = {
   configuracoes: "Configurações",
   aprovacoes_distribuicao: "Assinaturas da partilha",
   submissoes_distribuicao: "Submissões da partilha",
-  profiles: "Perfis de utilizador",
+  profiles: "Contas de utilizador",
+  perfis: "Perfis de acesso",
+  perfil_permissoes: "Permissões dos perfis",
   utilizadores: "Gestão de utilizadores",
   exportacao: "Exportações",
 };
@@ -21,6 +23,7 @@ export const ROTULO_OPERACAO: Record<string, string> = {
   CRIAR_UTILIZADOR: "Conta criada",
   REPOR_PASSWORD: "Password reposta",
   REPOR_MFA: "2.º factor reposto",
+  ALTERAR_EMAIL: "Email alterado",
 };
 
 /** Campos técnicos que não interessam ao leitor da auditoria. */
@@ -51,6 +54,8 @@ export function descreverOperacao(r: RegistoAuditoria): string {
   if (r.tabela === "aprovacoes_distribuicao" && r.operacao === "INSERT") return "Assinatura";
   if (r.tabela === "aprovacoes_distribuicao" && r.operacao === "DELETE") return "Assinatura anulada";
   if (r.tabela === "submissoes_distribuicao" && r.operacao === "INSERT") return "Submissão";
+  if (r.tabela === "perfil_permissoes" && r.operacao === "INSERT") return "Permissão concedida";
+  if (r.tabela === "perfil_permissoes" && r.operacao === "DELETE") return "Permissão retirada";
   return ROTULO_OPERACAO[r.operacao] ?? r.operacao;
 }
 
@@ -73,9 +78,13 @@ export function resumir(r: RegistoAuditoria): string {
     case "submissoes_distribuicao":
       return `Partilha ${d.mes}/${d.ano}`;
     case "profiles":
-      return [d.nome, d.role ?? "sem perfil", d.activo === false ? "desactivado" : null].filter(Boolean).join(" · ");
+      return [d.nome, d.email, d.activo === false ? "desactivado" : null].filter(Boolean).join(" · ");
+    case "perfis":
+      return [d.nome, d.exige_mfa ? "2.º factor obrigatório" : null].filter(Boolean).join(" · ");
+    case "perfil_permissoes":
+      return String(d.permissao ?? "");
     case "utilizadores":
-      return [d.email, d.role].filter(Boolean).join(" · ");
+      return [d.email_anterior ? `${d.email_anterior} → ${d.email}` : d.email, d.perfil].filter(Boolean).join(" · ");
     case "exportacao":
       return `${r.registo_id ?? ""} (${d.registos ?? 0} registos)`;
     default:

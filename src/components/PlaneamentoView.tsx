@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import { Actividade, UserSession, Militante } from "../types";
 import { useData } from "../data/DataProvider";
+import { usePode } from "../auth/sessao";
 import { currentYear, todayISO } from "../lib/dates";
 
 interface PlaneamentoViewProps {
@@ -44,6 +45,11 @@ const TIPO_CAMPANHA: Actividade["tipo"] = "Atividade Extraordinária Temporária
 
 export function PlaneamentoView({ userSession, militants = [], onAddNotification }: PlaneamentoViewProps) {
   const data = useData();
+  const pode = usePode();
+  const podeEditar = pode("actividades.editar");
+  const podeCampanha = pode("campanha.configurar");
+  const semPermissao = () =>
+    onAddNotification?.({ type: "warning", title: "Sem permissão", message: "O seu perfil não permite alterar actividades." });
   const campanhaEleitoralActiva = data.campanhaActiva;
   const campanhaConcluida = data.campanhaConcluida;
   const anoActual = currentYear();
@@ -61,6 +67,7 @@ export function PlaneamentoView({ userSession, militants = [], onAddNotification
   };
 
   const handleToggleCampanha = async (val: boolean) => {
+    if (!podeCampanha) return semPermissao();
     if (!(await data.setSetting("campanha_activa", val))) return;
     onAddNotification?.({
       type: "info",
@@ -72,6 +79,7 @@ export function PlaneamentoView({ userSession, militants = [], onAddNotification
   };
 
   const handleToggleConcluirCampanha = async () => {
+    if (!podeCampanha) return semPermissao();
     const nextVal = !campanhaConcluida;
     if (!(await data.setSetting("campanha_concluida", nextVal))) return;
     const act = data.actividades.find(a => a.tipo === TIPO_CAMPANHA);
@@ -216,6 +224,7 @@ export function PlaneamentoView({ userSession, militants = [], onAddNotification
   }, [actividades, searchTerm, selectedTipo, selectedEstado]);
 
   const handleOpenCreateForm = () => {
+    if (!podeEditar) return semPermissao();
     setEditingId(null);
     setFormTitulo("");
     setFormDescricao("");
@@ -229,6 +238,7 @@ export function PlaneamentoView({ userSession, militants = [], onAddNotification
   };
 
   const handleOpenEditForm = (act: Actividade) => {
+    if (!podeEditar) return semPermissao();
     setEditingId(act.id);
     setFormTitulo(act.titulo);
     setFormDescricao(act.descricao);
@@ -276,6 +286,7 @@ export function PlaneamentoView({ userSession, militants = [], onAddNotification
   };
 
   const handleDeleteActividade = async (id: string, titulo: string) => {
+    if (!podeEditar) return semPermissao();
     if (!confirm(`Pretende mesmo eliminar a actividade planeada: "${titulo}"?`)) return;
     if (await data.deleteActividade(id)) {
       onAddNotification?.({
@@ -287,6 +298,7 @@ export function PlaneamentoView({ userSession, militants = [], onAddNotification
   };
 
   const handleQuickChangeEstado = async (id: string, novoEstado: Actividade["estado"], titulo: string) => {
+    if (!podeEditar) return semPermissao();
     const act = actividades.find(a => a.id === id);
     if (!act) return;
     const { id: _id, ...resto } = act;
@@ -318,14 +330,14 @@ export function PlaneamentoView({ userSession, militants = [], onAddNotification
             Gira a agenda política, mobilizações comunitárias, assembleias de comissão de bairro e acções de solidariedade.
           </p>
         </div>
-        <button
+        {podeEditar && <button
           onClick={handleOpenCreateForm}
           className="bg-red-700 hover:bg-red-800 text-white px-4 py-2 rounded-lg text-xs font-black uppercase tracking-wider transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer self-start sm:self-auto"
           id="btn-add-activity"
         >
           <Plus className="w-4 h-4 text-[#F9D71C]" />
           <span>Planear Actividade</span>
-        </button>
+        </button>}
       </div>
 
       {/* 2. Key Metrics Summary Row */}
@@ -440,13 +452,13 @@ export function PlaneamentoView({ userSession, militants = [], onAddNotification
         <div className="bg-white border border-zinc-200 rounded-xl p-12 text-center text-zinc-400 font-bold" id="planeamento-empty-state">
           <Calendar className="w-10 h-10 text-zinc-300 mx-auto mb-3" />
           <p className="text-sm">Nenhuma actividade registada coincide com os filtros actuais.</p>
-          <button 
+          {podeEditar && <button 
             onClick={handleOpenCreateForm}
             className="mt-4 px-3 py-1.5 bg-zinc-950 text-white hover:text-[#F9D71C] font-black text-xs uppercase tracking-wider rounded-lg transition-all cursor-pointer"
             id="empty-btn-create"
           >
             Planear Primeira Actividade
-          </button>
+          </button>}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6" id="planeamento-grid-cards">

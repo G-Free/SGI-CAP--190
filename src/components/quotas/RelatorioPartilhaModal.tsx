@@ -4,10 +4,11 @@ import { EtapaAprovacao } from "../../types";
 import { MplaCrestSvg } from "../Header";
 import { generateMonthlySharePDF } from "../../lib/pdfReportGenerator";
 import { MONTHS_FULL } from "./comum";
+import { regrasDoMes } from "../../lib/mappers";
 import type { QuotasVM } from "./useQuotasView";
 
 export function RelatorioPartilhaModal({ vm }: { vm: QuotasVM }) {
-  const { approvals, beneficiarios, data, formatAKZ, payments, reportEmissionDate, selectedReportMonth, selectedReportYear, setReportEmissionDate, setSelectedReportMonth, setSelectedReportYear, userRole, userSession } = vm;
+  const { pode, approvals, beneficiarios, data, formatAKZ, payments, reportEmissionDate, selectedReportMonth, selectedReportYear, setReportEmissionDate, setSelectedReportMonth, setSelectedReportYear, userRole, userSession } = vm;
   return (
     <>
       {/* 5.6. Beautiful Monthly Share Distribution Report Overlay Modal */}
@@ -22,10 +23,12 @@ export function RelatorioPartilhaModal({ vm }: { vm: QuotasVM }) {
           .filter(p => p.pago && p.mes === monthNum && p.ano === yearNum)
           .reduce((sum, p) => sum + p.valor, 0);
 
-        const totalPercent = beneficiarios.reduce((sum, b) => sum + b.percentagem, 0);
+        // Mês já elaborado: usa as percentagens guardadas nesse momento.
+        const regras = regrasDoMes(approvals, monthNum, yearNum, beneficiarios);
+        const totalPercent = regras.reduce((sum, b) => sum + b.percentagem, 0);
         const saldoPercent = Math.max(0, 100 - totalPercent);
 
-        const calculatedShares = beneficiarios
+        const calculatedShares = regras
           .filter(b => b.percentagem > 0)
           .map(b => {
             const shareVal = Math.round(totalArrecadado * (b.percentagem / 100));
@@ -47,11 +50,11 @@ export function RelatorioPartilhaModal({ vm }: { vm: QuotasVM }) {
         // Assinaturas: registadas no servidor com o utilizador autenticado e a data do servidor.
         const podeAssinar = (etapa: EtapaAprovacao) =>
           !appState.submetido &&
-          (etapa === "elaborado" ? userRole === "Administrador" || userRole === "Tesoureiro" : userRole === "Administrador") &&
+          (etapa === "elaborado" ? pode("partilha.elaborar") : pode("partilha.autorizar")) &&
           !(etapa === "autorizado" && appState.elaborado?.assinadoPor === userSession?.id);
         const podeAnular = (etapa: EtapaAprovacao) =>
           !appState.submetido &&
-          (userRole === "Administrador" || appState[etapa]?.assinadoPor === userSession?.id) &&
+          (pode("partilha.autorizar") || appState[etapa]?.assinadoPor === userSession?.id) &&
           !(etapa === "elaborado" && appState.autorizado?.assinado);
 
         const handleSign = (roleKey: EtapaAprovacao) => {
@@ -182,7 +185,7 @@ export function RelatorioPartilhaModal({ vm }: { vm: QuotasVM }) {
                         <span>✓ Relatório Submetido</span>
                       </div>
                     ) : (
-                      (userRole === "Administrador" || userRole === "Tesoureiro") && <button
+                      (pode("partilha.elaborar") || pode("partilha.autorizar")) && <button
                         onClick={handleSubmeter}
                         className="flex items-center gap-1.5 px-4 py-2 text-xs font-black text-white bg-blue-700 hover:bg-blue-800 rounded-lg shadow-sm transition-all cursor-pointer select-none border border-blue-600"
                         id="submit-dist-report-btn"
