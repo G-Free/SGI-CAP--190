@@ -19,6 +19,7 @@ import {
   Calendar,
   UserCog,
   Upload,
+  MessageSquareText,
   ScrollText
 } from "lucide-react";
 import { ActiveTab } from "../types";
@@ -55,6 +56,7 @@ export function Sidebar({ activeTab, setActiveTab, permitidas }: SidebarProps) {
     { id: "RELATORIOS" as ActiveTab, label: "RELATÓRIOS", icon: FileText },
     { id: "UTILIZADORES" as ActiveTab, label: "UTILIZADORES", icon: UserCog },
     { id: "AUDITORIA" as ActiveTab, label: "AUDITORIA", icon: ScrollText },
+    { id: "COMUNICACOES" as ActiveTab, label: "COMUNICAÇÕES", icon: MessageSquareText },
     { id: "IMPORTAR" as ActiveTab, label: "IMPORTAR", icon: Upload },
     { id: "INSTRUCOES" as ActiveTab, label: "INSTRUÇÕES", icon: HelpCircle },
   ].filter(item => permitidas.includes(item.id));

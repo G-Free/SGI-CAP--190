@@ -129,3 +129,27 @@ O módulo é temporário: quando a carga terminar, retire a permissão **dados.i
 | Valor de referência da quota | `src/lib/quotas.ts` (`VALOR_QUOTA_PADRAO`) | 10 000 AKZ |
 | Fim de sessão por inactividade | `src/auth/AuthGate.tsx` (`INACTIVIDADE_MS`) | 30 minutos |
 | MFA obrigatório (Admin/Tesoureiro) | tabela `configuracoes`, chave `exigir_mfa` | `true` |
+
+## 10. Comunicações (SMS, Email, WhatsApp)
+
+Menu **Comunicações** (permissões `notificacoes.ver`, `notificacoes.enviar`, `notificacoes.configurar`).
+
+1. **Canais e APIs** — para cada canal escolha o fornecedor, preencha os parâmetros e cole a chave API (fica só no servidor, em `privado.segredos_canais`, e nunca é devolvida à interface). Fornecedores suportados:
+   - SMS: Africa's Talking, Twilio, Brevo
+   - Email: Resend, Brevo (o domínio/remetente tem de estar verificado no fornecedor)
+   - WhatsApp: Meta Cloud API (WhatsApp Business; exige um modelo de mensagem aprovado com um parâmetro `{{1}}`), Twilio
+   Enquanto não houver contrato, deixe o canal em **modo de teste**: as mensagens ficam registadas como «simuladas». Use **Testar** para enviar uma mensagem a si próprio.
+2. **Mensagens automáticas** — cobrança (dia do mês e mínimo de meses em atraso), aniversário e convite (dias antes da actividade). Saem automaticamente, sem aprovação, pelo primeiro canal activo para o qual o militante tem contacto.
+3. **Envio manual** — mensagem a todos os activos, devedores, um bairro ou militantes escolhidos.
+
+Só recebem mensagens militantes activos, não eliminados e com consentimento registado.
+
+**Agendamento** (`pg_cron` + `pg_net`): todos os dias às 07:00 UTC (08:00 em Luanda) são geradas as mensagens do dia; a cada 10 minutos a fila pendente é enviada (até 3 tentativas). O agendamento chama a Edge Function `notificacoes` com um segredo próprio. Em cada ambiente novo, defina o URL do projecto:
+
+```sql
+insert into privado.parametros_sistema values ('url_projecto', 'https://<ref>.supabase.co')
+on conflict (chave) do update set valor = excluded.valor;
+```
+
+Deploy da função: `supabase functions deploy notificacoes --no-verify-jwt` (a função valida o utilizador ou o segredo do agendamento).
+

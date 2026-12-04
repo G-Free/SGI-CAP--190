@@ -67,7 +67,8 @@ export type ActiveTab =
   | "PLANEAMENTO"
   | "UTILIZADORES"
   | "AUDITORIA"
-  | "IMPORTAR";
+  | "IMPORTAR"
+  | "COMUNICACOES";
 
 /** Variante visual dos ecrãs (derivada das permissões do perfil). */
 export type UserRole = "Administrador" | "Tesoureiro" | "Secretário";
@@ -181,3 +182,49 @@ export interface Actividade {
 }
 
 
+
+// ---------------------------------------------------------------------------
+// Comunicações
+export type CanalComunicacao = "SMS" | "EMAIL" | "WHATSAPP";
+export type TipoNotificacao = "COBRANCA" | "ANIVERSARIO" | "CONVITE" | "MANUAL" | "TESTE";
+export type EstadoMensagem = "PENDENTE" | "A_ENVIAR" | "ENVIADA" | "SIMULADA" | "FALHADA" | "CANCELADA";
+
+export interface CanalConfig {
+  canal: CanalComunicacao;
+  fornecedor: string;
+  activo: boolean;
+  modo_teste: boolean;
+  remetente: string;
+  parametros: Record<string, string>;
+  limite_diario: number;
+  segredo_definido: boolean;
+  updated_at: string;
+}
+
+export interface ModeloNotificacao {
+  tipo: "COBRANCA" | "ANIVERSARIO" | "CONVITE";
+  activo: boolean;
+  canais: CanalComunicacao[];
+  assunto: string;
+  corpo: string;
+  parametros: Record<string, number>;
+  updated_at: string;
+}
+
+export interface MensagemComunicacao {
+  id: string;
+  tipo: TipoNotificacao;
+  canal: CanalComunicacao;
+  militante_id: string | null;
+  destinatario: string;
+  destino: string;
+  assunto: string;
+  corpo: string;
+  estado: EstadoMensagem;
+  tentativas: number;
+  erro: string | null;
+  fornecedor: string | null;
+  criado_em: string;
+  enviado_em: string | null;
+  agendado_para: string;
+}

@@ -25,6 +25,7 @@ const InstrucoesView = lazy(() => import("./components/InstrucoesView").then(m =
 const PlaneamentoView = lazy(() => import("./components/PlaneamentoView").then(m => ({ default: m.PlaneamentoView })));
 const UtilizadoresView = lazy(() => import("./components/utilizadores/UtilizadoresView").then(m => ({ default: m.UtilizadoresView })));
 const ImportacaoView = lazy(() => import("./components/importacao/ImportacaoView").then(m => ({ default: m.ImportacaoView })));
+const ComunicacoesView = lazy(() => import("./components/comunicacoes/ComunicacoesView").then(m => ({ default: m.ComunicacoesView })));
 const AuditoriaView = lazy(() => import("./components/auditoria/AuditoriaView").then(m => ({ default: m.AuditoriaView })));
 
 type NotifType = AppNotification["type"];
@@ -252,6 +253,7 @@ function Workspace({ user, logout, theme, toggleTheme, notifications, setNotific
             )}
             {tab === "UTILIZADORES" && <UtilizadoresView userSession={user} onAddNotification={notif} />}
             {tab === "AUDITORIA" && <AuditoriaView />}
+            {tab === "COMUNICACOES" && <ComunicacoesView onAddNotification={notif} />}
             {tab === "IMPORTAR" && <ImportacaoView userSession={user} onAddNotification={notif} />}
             {tab === "INSTRUCOES" && <InstrucoesView />}
           </Suspense>

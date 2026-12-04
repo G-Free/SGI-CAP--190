@@ -7,7 +7,7 @@
 \set QUIET on
 
 create schema if not exists testes;
-grant usage on schema testes to anon, authenticated;
+grant usage on schema testes to anon, authenticated, service_role;
 
 create or replace function testes.esperar_erro(p_sql text, p_desc text) returns void
 language plpgsql as $$
@@ -35,7 +35,7 @@ language sql as $$
   select set_config('request.jwt.claims', json_build_object('sub', p_sub, 'aal', p_aal)::text, false);
 $$;
 
-grant execute on all functions in schema testes to anon, authenticated;
+grant execute on all functions in schema testes to anon, authenticated, service_role;
 
 -- ---------------------------------------------------------------------------
 -- Preparação (superutilizador)
@@ -242,7 +242,7 @@ select testes.esperar_erro($q$update public.profiles set deve_alterar_password =
 -- 10. Perfis configuráveis
 -- ---------------------------------------------------------------------------
 select testes.como(:'admin', 'aal2');
-select testes.afirmar((select count(*) from public.permissoes) = 18, 'catálogo de permissões visível');
+select testes.afirmar((select count(*) from public.permissoes) = 21, 'catálogo de permissões visível');
 select testes.afirmar(exists (select 1 from public.perfil_permissoes pp join public.perfis p on p.id = pp.perfil_id
                                 where p.sistema and pp.permissao = 'dados.importar'), 'Administrador pode importar');
 select public.registar_importacao('militantes', 3, 1);
@@ -299,6 +299,64 @@ select testes.como(:'tes', 'aal2');
 select public.assinar_distribuicao(6, 2026, 'elaborado');
 select testes.afirmar((select regras->0->>'percentagem' from public.aprovacoes_distribuicao where mes = 6 and ano = 2026 and etapa = 'elaborado') = '85',
   'elaboração guarda as percentagens em vigor');
+
+-- ---------------------------------------------------------------------------
+-- 12. Comunicações (notificações)
+-- ---------------------------------------------------------------------------
+select testes.como(:'admin', 'aal2');
+select testes.afirmar((select count(*) from public.canais_comunicacao) = 3, 'admin vê os 3 canais');
+select testes.afirmar((select count(*) from public.modelos_notificacao) = 3, 'admin vê as 3 mensagens automáticas');
+select testes.esperar_erro($q$select * from privado.segredos_canais$q$, 'chaves API não são legíveis pela interface');
+select testes.esperar_erro($q$select * from public.notif_config_envio()$q$, 'configuração de envio só para a Edge Function');
+select testes.esperar_erro($q$update public.canais_comunicacao set activo = true$q$, 'canais só se alteram pela função');
+select public.guardar_canal('SMS', 'africastalking', true, false, 'CAP190', '{"utilizador":"sandbox"}', 100);
+select public.guardar_canal('EMAIL', 'teste', true, false, 'cap190@exemplo.ao', '{}', 100);
+select testes.afirmar((select modo_teste from public.canais_comunicacao where canal = 'EMAIL'), 'fornecedor «teste» fica sempre em modo de teste');
+select testes.esperar_erro($q$select public.guardar_canal('EMAIL', 'twilio', true, false, '', '{}', 100)$q$, 'fornecedor inválido para o canal');
+select public.definir_chave_canal('SMS', 'chave-secreta-123');
+select testes.afirmar((select segredo_definido from public.canais_comunicacao where canal = 'SMS'), 'chave registada sem ser exposta');
+select testes.afirmar(not exists (select 1 from public.audit_log where dados_depois::text like '%chave-secreta-123%'), 'chave não fica na auditoria');
+update public.militantes set data_nascimento = (current_date - interval '30 years')::date, email = 'joao@exemplo.ao' where numero_cartao = 'CAP-0001';
+select public.guardar_modelo_notificacao('ANIVERSARIO', true, '{SMS,EMAIL,SMS}', 'Parabéns {nome}', 'Feliz aniversário, {nome}!', '{}');
+select testes.afirmar((select canais from public.modelos_notificacao where tipo = 'ANIVERSARIO') = '{SMS,EMAIL}', 'canais sem repetições e pela ordem');
+select testes.esperar_erro($q$select public.guardar_modelo_notificacao('COBRANCA', true, '{SMS}', '', 'Pague {nome}', '{"dia_do_mes": 31}')$q$, 'dia de cobrança limitado a 1–28');
+select testes.afirmar(public.gerar_notificacoes(current_date) >= 1, 'aniversário gera mensagem');
+select testes.afirmar(public.gerar_notificacoes(current_date) = 0, 'sem duplicados ao gerar de novo');
+select testes.afirmar((select destino from public.mensagens where tipo = 'ANIVERSARIO' and destinatario = 'João Teste') = '+244923111222'
+                      and (select corpo from public.mensagens where tipo = 'ANIVERSARIO' and destinatario = 'João Teste') = 'Feliz aniversário, João Teste!',
+                      'mensagem com telefone internacional e nome preenchido');
+select public.guardar_modelo_notificacao('COBRANCA', true, '{EMAIL}', 'Quotas', '{nome}: {meses} quota(s), {valor}', '{"dia_do_mes": 5, "meses_minimos": 1}');
+select public.gerar_notificacoes('2026-12-05');
+select testes.afirmar((select destino from public.mensagens where chave like 'COBRANCA:%:2026-12' and destinatario = 'João Teste') = 'joao@exemplo.ao',
+                      'cobrança mensal por email para devedor');
+select testes.afirmar((select corpo from public.mensagens where chave like 'COBRANCA:%:2026-12' and destinatario = 'João Teste') like 'João Teste: % quota(s), % AKZ',
+                      'cobrança com meses e valor');
+select public.gerar_notificacoes('2026-12-06');
+select testes.afirmar((select count(*) from public.mensagens where tipo = 'COBRANCA' and destinatario = 'João Teste') = 1, 'cobrança só no dia configurado');
+
+select testes.como(:'tes', 'aal2');
+select testes.esperar_erro($q$select public.gerar_notificacoes()$q$, 'tesoureiro não processa notificações');
+select testes.esperar_erro($q$select public.guardar_canal('SMS', 'teste', false, true, '', '{}', 10)$q$, 'tesoureiro não configura canais');
+
+select testes.como(:'sec');
+select testes.afirmar((select count(*) from public.mensagens) > 0, 'secretário consulta o histórico');
+select testes.esperar_erro(format($q$select public.enfileirar_mensagens(array[%L]::uuid[], 'WHATSAPP', '', 'Olá {nome}')$q$,
+  (select id from public.militantes where numero_cartao = 'CAP-0001')), 'canal inactivo recusado');
+select testes.afirmar(public.enfileirar_mensagens(array[(select id from public.militantes where numero_cartao = 'CAP-0001')], 'SMS', '', 'Reunião amanhã, {nome}.') = 1,
+  'secretário envia mensagem manual');
+select testes.esperar_erro($q$select public.guardar_modelo_notificacao('CONVITE', true, '{SMS}', '', 'Convite {nome}', '{}')$q$, 'secretário não altera mensagens automáticas');
+select public.cancelar_mensagem((select id from public.mensagens where tipo = 'MANUAL' limit 1));
+select testes.afirmar((select estado from public.mensagens where tipo = 'MANUAL' limit 1) = 'CANCELADA', 'mensagem pendente cancelada');
+
+reset role;
+set role service_role;
+select set_config('request.jwt.claims', '{"role":"service_role"}', false);
+select testes.afirmar((select count(*) from public.notif_reservar(50)) >= 2, 'Edge Function reserva as pendentes');
+select testes.afirmar((select chave from public.notif_config_envio() where canal = 'SMS') = 'chave-secreta-123', 'Edge Function obtém a chave');
+select public.notif_concluir(id, 'ENVIADA', null, 'AT-1', 'africastalking') from public.mensagens where estado = 'A_ENVIAR' and canal = 'SMS';
+select public.notif_concluir(id, 'FALHADA', 'timeout', null, 'teste') from public.mensagens where estado = 'A_ENVIAR' and canal = 'EMAIL';
+select testes.afirmar((select count(*) from public.mensagens where estado = 'ENVIADA' and id_fornecedor = 'AT-1') >= 1, 'envio registado');
+select testes.afirmar((select count(*) from public.mensagens where canal = 'EMAIL' and estado = 'PENDENTE' and erro = 'timeout') >= 1, 'falha volta à fila para nova tentativa');
 
 reset role;
 \echo 'Todos os testes de segurança da base de dados passaram.'
