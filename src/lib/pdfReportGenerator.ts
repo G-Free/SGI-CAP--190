@@ -4,6 +4,7 @@
  */
 
 import { jsPDF } from "jspdf";
+import { ajustarTextoAoPapel } from "./pdfAjuste";
 import { currentMonth, currentYear } from "./dates";
 import { mesesEmFalta, VALOR_QUOTA_PADRAO } from "./quotas";
 import { Militante, QuotaPayment } from "../types";
@@ -43,6 +44,8 @@ export function generateReportPDF(
     unit: "mm",
     format: "a4"
   });
+  // Nenhum texto sai da folha nem invade a coluna seguinte.
+  const ajuste = ajustarTextoAoPapel(doc);
 
   const today = new Date();
   const formattedToday = today.toLocaleDateString("pt-AO", { day: "numeric", month: "long", year: "numeric" });
@@ -217,6 +220,7 @@ export function generateReportPDF(
     doc.setFillColor(244, 244, 245);
     doc.rect(14, startY, 182, 8, "F");
     doc.setFont("Helvetica", "bold");
+    ajuste.colunas([15, 40, 95, 112, 135, 158, 175]);
     doc.text("N Card", 15, startY + 5.5);
     doc.text("Nome Completo", 40, startY + 5.5);
     doc.text("Gen", 95, startY + 5.5);
@@ -249,11 +253,9 @@ export function generateReportPDF(
       }
       doc.text(m.numeroCartao, 15, startY + 5.5);
       let nameText = m.nome;
-      if (nameText.length > 30) nameText = nameText.substring(0, 30) + "...";
       doc.text(nameText, 40, startY + 5.5);
       doc.text(m.genero || "-", 95, startY + 5.5);
       let bairroText = m.bairro || "-";
-      if (bairroText.length > 12) bairroText = bairroText.substring(0, 12) + "...";
       doc.text(bairroText, 112, startY + 5.5);
       
       const formattedDate = m.dataAdmissao ? m.dataAdmissao.split("-").reverse().join("/") : "-";
@@ -289,6 +291,7 @@ export function generateReportPDF(
     doc.setFillColor(244, 244, 245);
     doc.rect(14, startY, 182, 8, "F");
     doc.setFont("Helvetica", "bold");
+    ajuste.colunas([16, 75, 140]);
     doc.text("Mes de Referencia", 16, startY + 5.5);
     doc.text("Contribuicoes Registadas", 75, startY + 5.5);
     doc.text("Total Arrecadado (AKZ)", 140, startY + 5.5);
@@ -337,6 +340,7 @@ export function generateReportPDF(
     doc.setFillColor(244, 244, 245);
     doc.rect(14, startY, 182, 8, "F");
     doc.setFontSize(8);
+    ajuste.colunas([16, 85, 115, 150]);
     doc.text("Militante", 16, startY + 5.5);
     doc.text("Mes Ref.", 85, startY + 5.5);
     doc.text("Valor Pago", 115, startY + 5.5);
@@ -366,7 +370,6 @@ export function generateReportPDF(
         }
 
         let nameText = p.militanteNome;
-        if (nameText.length > 35) nameText = nameText.substring(0, 35) + "...";
         doc.text(nameText, 16, startY + 5.5);
         doc.text(MONTHS_FULL[p.mes - 1], 85, startY + 5.5);
         doc.text(formatAKZ(p.valor), 115, startY + 5.5);
@@ -419,6 +422,7 @@ export function generateReportPDF(
     doc.rect(14, startY, 182, 8, "F");
     doc.setTextColor(255, 255, 255);
     doc.setFont("Helvetica", "bold");
+    ajuste.colunas([16, 75, 125, 170]);
     doc.text("Mes de Referencia", 16, startY + 5.5);
     doc.text("Volume de Contribuicoes", 75, startY + 5.5);
     doc.text("Total Arrecadado (AKZ)", 125, startY + 5.5);
@@ -478,6 +482,7 @@ export function generateReportPDF(
     doc.setFillColor(244, 244, 245);
     doc.rect(14, startY, 182, 8, "F");
     doc.setFontSize(8);
+    ajuste.colunas([16, 110, 145]);
     doc.text("Orgao / Destino das Quotas", 16, startY + 5.5);
     doc.text("Percentagem", 110, startY + 5.5);
     doc.text("Valor Repassado (AKZ)", 145, startY + 5.5);
@@ -500,6 +505,7 @@ export function generateReportPDF(
     doc.setFillColor(244, 244, 245);
     doc.rect(14, startY, 182, 8, "F");
     doc.setFont("Helvetica", "bold");
+    ajuste.colunas([15, 40, 95, 112, 135, 168]);
     doc.text("N Card", 15, startY + 5.5);
     doc.text("Nome Completo", 40, startY + 5.5);
     doc.text("Gen", 95, startY + 5.5);
@@ -530,18 +536,14 @@ export function generateReportPDF(
       }
       doc.text(m.numeroCartao, 15, startY + 5.5);
       let nameText = m.nome;
-      if (nameText.length > 30) nameText = nameText.substring(0, 30) + "...";
       doc.text(nameText, 40, startY + 5.5);
       doc.text(m.genero || "-", 95, startY + 5.5);
       let bairroText = m.bairro || "-";
-      if (bairroText.length > 12) bairroText = bairroText.substring(0, 12) + "...";
       doc.text(bairroText, 112, startY + 5.5);
       
       const devInfo = devedoresMap.get(m.id);
       const mesesText = devInfo ? devInfo.mesesDevidos.map(num => MONTHS_FULL[num - 1].substring(0, 3)).join(", ") : "-";
-      let truncatedMeses = mesesText;
-      if (truncatedMeses.length > 18) truncatedMeses = truncatedMeses.substring(0, 15) + "...";
-      doc.text(truncatedMeses, 135, startY + 5.5);
+      doc.text(mesesText, 135, startY + 5.5);
       
       const valorDividaText = devInfo ? formatAKZ(devInfo.totalDivida) : "0 AKZ";
       doc.text(valorDividaText, 168, startY + 5.5);
@@ -574,6 +576,7 @@ export function generateReportPDF(
     doc.setFillColor(244, 244, 245);
     doc.rect(14, startY, 182, 8, "F");
     doc.setFont("Helvetica", "bold");
+    ajuste.colunas([15, 40, 95, 112, 135, 158, 175]);
     doc.text("N Card", 15, startY + 5.5);
     doc.text("Nome Completo", 40, startY + 5.5);
     doc.text("Gen", 95, startY + 5.5);
@@ -606,11 +609,9 @@ export function generateReportPDF(
       }
       doc.text(m.numeroCartao, 15, startY + 5.5);
       let nameText = m.nome;
-      if (nameText.length > 30) nameText = nameText.substring(0, 30) + "...";
       doc.text(nameText, 40, startY + 5.5);
       doc.text(m.genero || "-", 95, startY + 5.5);
       let bairroText = m.bairro || "-";
-      if (bairroText.length > 12) bairroText = bairroText.substring(0, 12) + "...";
       doc.text(bairroText, 112, startY + 5.5);
       
       const formattedDate = m.dataAdmissao ? m.dataAdmissao.split("-").reverse().join("/") : "-";
@@ -693,6 +694,8 @@ export function generateMonthlySharePDF(
     unit: "mm",
     format: "a4"
   });
+  // Nenhum texto sai da folha nem invade a coluna seguinte.
+  const ajuste = ajustarTextoAoPapel(doc);
 
   const MONTHS_FULL = [
     "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
@@ -785,7 +788,7 @@ export function generateMonthlySharePDF(
   
   const introText = "Em estrito cumprimento das diretrizes estatutárias vigentes e em conformidade com o regulamento sobre a autonomia financeira dos órgãos locais do Partido, o Comité de Acção do Partido 190 (CAP-190) apresenta o presente Memorando de Partilha e Distribuição de Quotas. Este instrumento formaliza e homologa a alocação automática de fundos arrecadados a título de quotas de militantes referentes ao período indicado, distribuindo-os estritamente de acordo com os coeficientes e percentagens estatutárias aplicáveis aos órgãos destinatários, conforme detalhado no quadro demonstrativo abaixo:";
   const splitIntro = doc.splitTextToSize(introText, 182);
-  doc.text(splitIntro, 14, startY, { align: "justify" });
+  doc.text(splitIntro, 14, startY, { align: "justify", maxWidth: 182 });
   
   startY += (splitIntro.length * 3.8) + 2;
 
@@ -816,7 +819,8 @@ export function generateMonthlySharePDF(
   doc.setFillColor(244, 244, 245);
   doc.rect(14, startY, 182, 8, "F");
   doc.setFontSize(8);
-  doc.text("Beneficiário / Quota Destinatária", 16, startY + 5.5);
+  ajuste.colunas([16, 100, 150]);
+    doc.text("Beneficiário / Quota Destinatária", 16, startY + 5.5);
   doc.text("Percentagem Aplicada", 100, startY + 5.5);
   doc.text("Valor Partilhado (AKZ)", 150, startY + 5.5);
 

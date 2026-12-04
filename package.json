@@ -20,6 +20,7 @@
     "@supabase/supabase-js": "^2.120.0",
     "@tailwindcss/vite": "^4.1.14",
     "@vitejs/plugin-react": "^5.0.4",
+    "exceljs": "^4.4.0",
     "jspdf": "^4.2.1",
     "lucide-react": "^0.546.0",
     "react": "^19.0.1",
@@ -35,5 +36,8 @@
   },
   "engines": {
     "node": ">=20"
+  },
+  "overrides": {
+    "uuid": "^11.1.1"
   }
 }

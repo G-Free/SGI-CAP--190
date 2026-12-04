@@ -13,6 +13,7 @@ export const ROTULO_TABELA: Record<string, string> = {
   perfil_permissoes: "Permissões dos perfis",
   utilizadores: "Gestão de utilizadores",
   exportacao: "Exportações",
+  importacao: "Importações (Excel)",
 };
 
 export const ROTULO_OPERACAO: Record<string, string> = {
@@ -20,6 +21,7 @@ export const ROTULO_OPERACAO: Record<string, string> = {
   UPDATE: "Alteração",
   DELETE: "Eliminação",
   EXPORT: "Exportação",
+  IMPORT: "Importação",
   CRIAR_UTILIZADOR: "Conta criada",
   REPOR_PASSWORD: "Password reposta",
   REPOR_MFA: "2.º factor reposto",
