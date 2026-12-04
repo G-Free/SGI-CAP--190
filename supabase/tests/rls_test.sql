@@ -1,0 +1,295 @@
+-- =============================================================================
+-- Testes de segurança (RLS, privilégios e regras de negócio)
+-- Correr com:  npm run test:db   (ou no CI)
+-- Cada verificação imprime "OK: ..." ou aborta com "FALHOU: ...".
+-- =============================================================================
+\set ON_ERROR_STOP on
+\set QUIET on
+
+create schema if not exists testes;
+grant usage on schema testes to anon, authenticated;
+
+create or replace function testes.esperar_erro(p_sql text, p_desc text) returns void
+language plpgsql as $$
+begin
+  begin
+    execute p_sql;
+  exception when others then
+    raise notice 'OK: % (%)', p_desc, sqlerrm;
+    return;
+  end;
+  raise exception 'FALHOU: % — a operação devia ter sido recusada', p_desc;
+end $$;
+
+create or replace function testes.afirmar(p_cond boolean, p_desc text) returns void
+language plpgsql as $$
+begin
+  if p_cond is distinct from true then
+    raise exception 'FALHOU: %', p_desc;
+  end if;
+  raise notice 'OK: %', p_desc;
+end $$;
+
+create or replace function testes.como(p_sub text, p_aal text default 'aal1') returns void
+language sql as $$
+  select set_config('request.jwt.claims', json_build_object('sub', p_sub, 'aal', p_aal)::text, false);
+$$;
+
+grant execute on all functions in schema testes to anon, authenticated;
+
+-- ---------------------------------------------------------------------------
+-- Preparação (superutilizador)
+-- ---------------------------------------------------------------------------
+insert into auth.users (id, email, raw_user_meta_data) values
+  ('00000000-0000-0000-0000-00000000000a', 'admin@teste.ao', '{"nome":"Admin Teste"}'),
+  ('00000000-0000-0000-0000-00000000000b', 'tesouraria@teste.ao', '{"nome":"Tesoureira Teste"}'),
+  ('00000000-0000-0000-0000-00000000000c', 'secretaria@teste.ao', '{"nome":"Secretária Teste"}'),
+  ('00000000-0000-0000-0000-00000000000d', 'novo@teste.ao', '{}');
+
+select testes.afirmar((select count(*) from public.profiles) = 4, 'trigger cria um perfil por utilizador');
+select testes.afirmar((select perfil_id from public.profiles where email = 'novo@teste.ao') is null,
+                      'novo utilizador fica sem perfil de acesso');
+
+update public.profiles set perfil_id = (select id from public.perfis where nome = 'Administrador') where email = 'admin@teste.ao';
+update public.profiles set perfil_id = (select id from public.perfis where nome = 'Tesoureiro')    where email = 'tesouraria@teste.ao';
+update public.profiles set perfil_id = (select id from public.perfis where nome = 'Secretário')    where email = 'secretaria@teste.ao';
+select id as perfil_admin from public.perfis where nome = 'Administrador' \gset
+select id as perfil_tes from public.perfis where nome = 'Tesoureiro' \gset
+select id as perfil_sec from public.perfis where nome = 'Secretário' \gset
+
+\set admin   '00000000-0000-0000-0000-00000000000a'
+\set tes     '00000000-0000-0000-0000-00000000000b'
+\set sec     '00000000-0000-0000-0000-00000000000c'
+\set novo    '00000000-0000-0000-0000-00000000000d'
+
+-- ---------------------------------------------------------------------------
+-- 1. Anónimo não vê nada
+-- ---------------------------------------------------------------------------
+set role anon;
+select testes.esperar_erro('select * from public.militantes', 'anónimo não lê militantes');
+select testes.esperar_erro('select * from public.quotas', 'anónimo não lê quotas');
+select testes.esperar_erro($q$select public.estornar_quota(gen_random_uuid(), 'x')$q$, 'anónimo não executa funções de negócio');
+select testes.esperar_erro($q$select public.tg_auditar()$q$, 'funções internas não são executáveis');
+reset role;
+
+-- ---------------------------------------------------------------------------
+-- 2. Utilizador sem perfil
+-- ---------------------------------------------------------------------------
+set role authenticated;
+select testes.como(:'novo');
+select testes.afirmar((select count(*) from public.profiles) = 1, 'sem perfil: só vê o próprio perfil');
+select testes.esperar_erro($q$insert into public.militantes (nome, numero_cartao, telefone, data_admissao, consentimento_em)
+  values ('Intruso', 'X-001', '923000000', current_date, now())$q$, 'sem perfil: não cria militantes');
+
+-- ---------------------------------------------------------------------------
+-- 3. MFA obrigatório para Administrador / Tesoureiro
+-- ---------------------------------------------------------------------------
+select testes.como(:'admin', 'aal1');
+select testes.esperar_erro($q$insert into public.militantes (nome, numero_cartao, telefone, data_admissao, consentimento_em)
+  values ('Sem MFA', 'MFA-001', '923000000', current_date, now())$q$, 'admin sem 2.º factor não escreve');
+select testes.afirmar((select perfil from public.minha_sessao()) = 'Administrador', 'admin sem MFA ainda conhece o seu perfil');
+select testes.afirmar((select count(*) from public.perfis) = 0, 'admin sem MFA não lê a tabela de perfis');
+
+-- ---------------------------------------------------------------------------
+-- 4. Militantes
+-- ---------------------------------------------------------------------------
+select testes.como(:'admin', 'aal2');
+insert into public.militantes (nome, numero_cartao, telefone, data_admissao, consentimento_em, bairro)
+  values ('João Teste', 'CAP-0001', '923 111 222', '2025-01-10', now(), 'Ingombota');
+select testes.afirmar((select count(*) from public.militantes) = 1, 'admin com MFA cria militante');
+
+select testes.como(:'sec');
+insert into public.militantes (nome, numero_cartao, telefone, data_admissao, consentimento_em)
+  values ('Maria Teste', 'CAP-0002', '912000111', '2025-02-01', now());
+select testes.afirmar((select count(*) from public.militantes) = 2, 'secretário cria militante');
+select testes.esperar_erro($q$insert into public.militantes (nome, numero_cartao, telefone, data_admissao)
+  values ('Sem Consent', 'CAP-0003', '912000111', current_date)$q$, 'consentimento é obrigatório');
+select testes.esperar_erro($q$insert into public.militantes (nome, numero_cartao, telefone, data_admissao, consentimento_em)
+  values ('Duplicado', 'cap-0001', '912000111', current_date, now())$q$, 'n.º de cartão único (sem distinguir maiúsculas)');
+select testes.esperar_erro($q$insert into public.militantes (nome, numero_cartao, telefone, data_admissao, consentimento_em)
+  values ('Tel Mau', 'CAP-0009', 'abc', current_date, now())$q$, 'telefone inválido recusado');
+select testes.esperar_erro($q$insert into public.militantes (nome, numero_cartao, telefone, data_admissao, consentimento_em, foto)
+  values ('Foto Má', 'CAP-0010', '912000111', current_date, now(), 'javascript:alert(1)')$q$, 'foto que não é imagem recusada');
+select testes.esperar_erro($q$update public.militantes set deleted_at = now()$q$, 'secretário não altera deleted_at directamente');
+select testes.esperar_erro($q$delete from public.militantes$q$, 'ninguém apaga militantes fisicamente');
+select testes.esperar_erro($q$select public.eliminar_militante((select id from public.militantes where numero_cartao='CAP-0002'), 'teste')$q$,
+  'secretário não elimina militantes');
+
+select testes.como(:'tes', 'aal2');
+select testes.esperar_erro($q$insert into public.militantes (nome, numero_cartao, telefone, data_admissao, consentimento_em)
+  values ('Pelo Tesoureiro', 'CAP-0004', '923000000', current_date, now())$q$, 'tesoureiro não cria militantes');
+update public.militantes set nome = 'Alterado' where numero_cartao = 'CAP-0001';
+select testes.afirmar((select nome from public.militantes where numero_cartao = 'CAP-0001') = 'João Teste',
+  'tesoureiro não altera militantes (0 linhas)');
+
+-- ---------------------------------------------------------------------------
+-- 5. Quotas
+-- ---------------------------------------------------------------------------
+insert into public.quotas (militante_id, mes, ano, valor, data_pagamento)
+  select id, 3, 2026, 10000, '2026-03-05' from public.militantes where numero_cartao = 'CAP-0001';
+select testes.afirmar((select count(*) from public.quotas) = 1, 'tesoureiro regista quota');
+select testes.afirmar((select created_by from public.quotas limit 1) = :'tes'::uuid, 'autor da quota vem da sessão');
+select testes.esperar_erro($q$insert into public.quotas (militante_id, mes, ano, valor, data_pagamento)
+  select id, 3, 2026, 10000, '2026-03-06' from public.militantes where numero_cartao = 'CAP-0001'$q$, 'quota duplicada no mesmo mês recusada');
+select testes.esperar_erro($q$insert into public.quotas (militante_id, mes, ano, valor, data_pagamento)
+  select id, 4, 2026, -500, '2026-04-01' from public.militantes where numero_cartao = 'CAP-0001'$q$, 'valor negativo recusado');
+select testes.esperar_erro($q$insert into public.quotas (militante_id, mes, ano, valor, data_pagamento)
+  select id, 5, 2026, 10000, current_date + 30 from public.militantes where numero_cartao = 'CAP-0001'$q$, 'data de pagamento futura recusada');
+select testes.esperar_erro($q$update public.quotas set valor = 1$q$, 'quotas não são editáveis');
+select testes.esperar_erro($q$delete from public.quotas$q$, 'quotas não são apagáveis');
+select testes.esperar_erro($q$insert into public.quotas (militante_id, mes, ano, valor, data_pagamento, estado)
+  select id, 6, 2026, 10000, '2026-06-01', 'ESTORNADO' from public.militantes where numero_cartao = 'CAP-0001'$q$, 'não se insere estado arbitrário');
+
+select testes.como(:'sec');
+select testes.esperar_erro($q$insert into public.quotas (militante_id, mes, ano, valor, data_pagamento)
+  select id, 7, 2026, 10000, '2026-07-01' from public.militantes where numero_cartao = 'CAP-0002'$q$, 'secretário não regista quotas');
+select testes.esperar_erro($q$select public.estornar_quota((select id from public.quotas limit 1), 'teste')$q$, 'secretário não estorna');
+
+select testes.como(:'tes', 'aal2');
+select testes.esperar_erro($q$select public.estornar_quota((select id from public.quotas limit 1), '')$q$, 'estorno exige motivo');
+select public.estornar_quota((select id from public.quotas limit 1), 'Pagamento lançado em duplicado');
+select testes.afirmar((select estado from public.quotas limit 1) = 'ESTORNADO', 'estorno mantém o registo como ESTORNADO');
+insert into public.quotas (militante_id, mes, ano, valor, data_pagamento)
+  select id, 3, 2026, 10000, '2026-03-07' from public.militantes where numero_cartao = 'CAP-0001';
+select testes.afirmar((select count(*) from public.quotas) = 2, 'após estorno, pode registar-se de novo o mês');
+
+-- ---------------------------------------------------------------------------
+-- 6. Eliminação lógica
+-- ---------------------------------------------------------------------------
+select testes.como(:'admin', 'aal2');
+select testes.esperar_erro($q$select public.eliminar_militante((select id from public.militantes where numero_cartao='CAP-0002'), '')$q$,
+  'eliminação exige motivo');
+select public.eliminar_militante((select id from public.militantes where numero_cartao = 'CAP-0002'), 'Pedido do próprio');
+select testes.afirmar((select count(*) from public.militantes) = 2, 'admin continua a ver o militante eliminado');
+select id as mil_eliminado from public.militantes where numero_cartao = 'CAP-0002' \gset
+select testes.como(:'sec');
+select testes.afirmar((select count(*) from public.militantes) = 1, 'secretário deixa de ver o eliminado');
+select testes.como(:'tes', 'aal2');
+select testes.esperar_erro(format($q$insert into public.quotas (militante_id, mes, ano, valor, data_pagamento)
+  values (%L, 1, 2026, 10000, '2026-01-05')$q$, :'mil_eliminado'), 'sem quotas para militante eliminado');
+
+-- ---------------------------------------------------------------------------
+-- 7. Aprovação da partilha mensal
+-- ---------------------------------------------------------------------------
+select testes.esperar_erro($q$select public.assinar_distribuicao(3, 2026, 'verificado')$q$, 'tesoureiro não verifica');
+select public.assinar_distribuicao(3, 2026, 'elaborado');
+select testes.afirmar((select nome from public.aprovacoes_distribuicao where etapa = 'elaborado') = 'Tesoureira Teste',
+  'assinatura usa o nome do perfil autenticado');
+select testes.esperar_erro($q$insert into public.aprovacoes_distribuicao (mes, ano, etapa, nome, assinado_por)
+  values (3, 2026, 'autorizado', 'Falso', '00000000-0000-0000-0000-00000000000a')$q$, 'não se forjam assinaturas por inserção directa');
+select testes.como(:'admin', 'aal2');
+select testes.esperar_erro($q$select public.assinar_distribuicao(4, 2026, 'autorizado')$q$, 'não se autoriza sem elaborar');
+select testes.esperar_erro($q$select public.submeter_distribuicao(3, 2026)$q$, 'submissão exige elaborado + autorizado');
+select public.assinar_distribuicao(3, 2026, 'autorizado');
+select testes.esperar_erro($q$select public.anular_assinatura(3, 2026, 'elaborado')$q$, 'só se anula a última etapa');
+select public.submeter_distribuicao(3, 2026);
+-- Quatro olhos: quem elabora não autoriza
+select public.assinar_distribuicao(5, 2026, 'elaborado');
+select testes.esperar_erro($q$select public.assinar_distribuicao(5, 2026, 'autorizado')$q$, 'quem elabora não autoriza');
+select testes.esperar_erro($q$select public.anular_assinatura(3, 2026, 'autorizado')$q$, 'após submissão não se anula');
+select testes.esperar_erro($q$select public.estornar_quota((select id from public.quotas where estado='PAGO' and mes=3 limit 1), 'teste')$q$,
+  'não se estornam quotas de mês submetido');
+
+-- ---------------------------------------------------------------------------
+-- 8. Perfis, configurações e auditoria
+-- ---------------------------------------------------------------------------
+select testes.como(:'sec');
+select testes.esperar_erro($q$update public.profiles set perfil_id = (select id from public.perfis where nome='Administrador') where id = auth.uid()$q$, 'ninguém se promove a si próprio');
+select testes.esperar_erro(format($q$select public.definir_perfil(auth.uid(), %L, true)$q$, :'perfil_admin'), 'secretário não gere perfis');
+update public.configuracoes set valor = 'false' where chave = 'exigir_mfa';
+select testes.afirmar((select valor from public.configuracoes where chave = 'exigir_mfa') = 'true'::jsonb,
+  'secretário não desliga o MFA');
+select testes.afirmar((select count(*) from public.audit_log) = 0, 'secretário não lê a auditoria');
+select testes.esperar_erro($q$insert into public.audit_log (tabela, operacao) values ('x','y')$q$, 'ninguém escreve na auditoria directamente');
+select public.registar_exportacao('militantes_csv', 1);
+
+select testes.como(:'admin', 'aal2');
+select testes.afirmar((select count(*) from public.audit_log) > 10, 'admin lê a auditoria');
+select testes.afirmar((select count(*) from public.audit_log where tabela = 'exportacao') = 1, 'exportações ficam registadas');
+select testes.afirmar((select count(*) from public.audit_log where tabela = 'militantes' and dados_depois ? 'foto') = 0,
+  'auditoria não copia fotografias');
+select testes.esperar_erro(format($q$select public.definir_perfil(auth.uid(), %L, true)$q$, :'perfil_sec'), 'admin não se despromove a si próprio');
+select public.definir_perfil(:'novo', :'perfil_sec', true);
+select testes.afirmar((select perfil_id from public.profiles where id = :'novo') = :'perfil_sec'::uuid, 'admin atribui perfis');
+
+-- ---------------------------------------------------------------------------
+-- 9. Gestão de utilizadores
+-- ---------------------------------------------------------------------------
+reset role;
+insert into auth.mfa_factors (user_id, status) values (:'admin', 'verified');
+update public.profiles set deve_alterar_password = true where id = :'sec';
+set role authenticated;
+
+select testes.como(:'admin', 'aal2');
+select testes.afirmar(public.e_administrador(), 'e_administrador() verdadeiro para admin com MFA');
+select testes.afirmar((select count(*) from public.listar_utilizadores()) = 4, 'admin lista todos os utilizadores');
+select testes.afirmar((select mfa_activo from public.listar_utilizadores() where email = 'admin@teste.ao'), 'listagem indica MFA activo');
+select public.definir_nome_utilizador(:'tes', 'Tesoureira Renomeada');
+select testes.afirmar((select nome from public.profiles where id = :'tes') = 'Tesoureira Renomeada', 'admin corrige nomes');
+
+select testes.como(:'admin', 'aal1');
+select testes.afirmar(not public.e_administrador(), 'e_administrador() falso sem 2.º factor');
+
+select testes.como(:'sec');
+select testes.esperar_erro($q$select * from public.listar_utilizadores()$q$, 'secretário não lista utilizadores');
+select testes.esperar_erro($q$select public.definir_nome_utilizador(auth.uid(), 'Outro')$q$, 'secretário não altera nomes');
+select testes.afirmar((select deve_alterar_password from public.profiles where id = auth.uid()), 'conta nova obrigada a trocar password');
+select public.password_alterada();
+select testes.afirmar(not (select deve_alterar_password from public.profiles where id = auth.uid()), 'utilizador confirma troca de password');
+select testes.esperar_erro($q$update public.profiles set deve_alterar_password = false$q$, 'flag não é editável directamente');
+
+-- ---------------------------------------------------------------------------
+-- 10. Perfis configuráveis
+-- ---------------------------------------------------------------------------
+select testes.como(:'admin', 'aal2');
+select testes.afirmar((select count(*) from public.permissoes) = 17, 'catálogo de permissões visível');
+select testes.esperar_erro(format($q$select public.guardar_perfil(%L, 'Administrador', '', true, '{}')$q$, :'perfil_admin'),
+  'perfil Administrador não é editável');
+select testes.esperar_erro(format($q$select public.eliminar_perfil(%L)$q$, :'perfil_admin'), 'perfil Administrador não é eliminável');
+select testes.esperar_erro($q$select public.guardar_perfil(null, 'Inválido', '', false, array['nao.existe'])$q$, 'permissões desconhecidas recusadas');
+select public.guardar_perfil(null, 'Auditor', 'Só leitura da auditoria e militantes', false, array['auditoria.ver', 'militantes.ver']) as perfil_auditor \gset
+select testes.esperar_erro($q$select public.guardar_perfil(null, 'auditor', '', false, '{}')$q$, 'nomes de perfil únicos');
+reset role;
+insert into auth.users (id, email, raw_user_meta_data) values ('00000000-0000-0000-0000-0000000000e0', 'auditor@teste.ao', '{"nome":"Auditor"}');
+set role authenticated;
+select testes.como(:'admin', 'aal2');
+select public.definir_perfil('00000000-0000-0000-0000-0000000000e0', :'perfil_auditor', true);
+select testes.esperar_erro(format($q$select public.eliminar_perfil(%L)$q$, :'perfil_auditor'), 'não se elimina perfil com utilizadores');
+
+select testes.como('00000000-0000-0000-0000-0000000000e0');
+select testes.afirmar((select count(*) from public.audit_log) > 0, 'perfil novo com auditoria.ver lê a auditoria');
+select testes.afirmar((select count(*) from public.militantes) = 1, 'perfil novo com militantes.ver lê militantes');
+select testes.afirmar((select count(*) from public.quotas) = 0, 'perfil novo sem quotas.ver não lê quotas');
+select testes.esperar_erro($q$insert into public.militantes (nome, numero_cartao, telefone, data_admissao, consentimento_em)
+  values ('X Y', 'AUD-1', '923000000', current_date, now())$q$, 'perfil novo sem militantes.editar não cria');
+select testes.afirmar((select array_length(permissoes, 1) from public.minha_sessao()) = 2, 'minha_sessao() devolve as permissões');
+
+-- Editar o Tesoureiro: retirar estornos
+select testes.como(:'admin', 'aal2');
+select public.guardar_perfil(:'perfil_tes', 'Tesoureiro', 'sem estornos', true,
+  array['militantes.ver', 'quotas.ver', 'quotas.registar', 'partilha.elaborar', 'relatorios.financeiros']);
+select testes.como(:'tes', 'aal2');
+select testes.esperar_erro($q$select public.estornar_quota(gen_random_uuid(), 'teste')$q$, 'permissão retirada é aplicada de imediato');
+
+-- Percentagens de partilha
+select testes.como(:'tes', 'aal2');
+update public.configuracoes set valor = '[{"id":"a","nome":"Só A","percentagem":100}]' where chave = 'beneficiarios_partilha';
+select testes.afirmar((select jsonb_array_length(valor) from public.configuracoes where chave = 'beneficiarios_partilha') = 5,
+  'tesoureiro sem partilha.configurar não altera percentagens');
+select testes.como(:'admin', 'aal2');
+select testes.afirmar((select sum((b->>'percentagem')::int) from public.configuracoes, jsonb_array_elements(valor) b where chave = 'beneficiarios_partilha') = 100,
+  'modelo inicial corrigido para 100%');
+select testes.esperar_erro($q$update public.configuracoes set valor = '[{"id":"a","nome":"CAP","percentagem":90}]' where chave = 'beneficiarios_partilha'$q$,
+  'percentagens têm de somar 100%');
+select testes.esperar_erro($q$update public.configuracoes set valor = '[{"id":"a","nome":"CAP","percentagem":50.5},{"id":"b","nome":"Distrito","percentagem":49.5}]' where chave = 'beneficiarios_partilha'$q$,
+  'percentagens inteiras');
+update public.configuracoes set valor = '[{"id":"a","nome":"CAP-190","percentagem":85},{"id":"b","nome":"Comité Central","percentagem":15}]' where chave = 'beneficiarios_partilha';
+select testes.afirmar((select valor->0->>'percentagem' from public.configuracoes where chave = 'beneficiarios_partilha') = '85',
+  'admin altera percentagens válidas');
+select testes.como(:'tes', 'aal2');
+select public.assinar_distribuicao(6, 2026, 'elaborado');
+select testes.afirmar((select regras->0->>'percentagem' from public.aprovacoes_distribuicao where mes = 6 and ano = 2026 and etapa = 'elaborado') = '85',
+  'elaboração guarda as percentagens em vigor');
+
+reset role;
+\echo 'Todos os testes de segurança da base de dados passaram.'

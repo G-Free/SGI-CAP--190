@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useMemo } from "react";
+import React, { useMemo, useState } from "react";
 import { 
   TrendingUp, 
   ArrowUpRight, 
@@ -13,6 +13,7 @@ import {
   Sparkles
 } from "lucide-react";
 import { Militante } from "../types";
+import { currentYear, yearOptions } from "../lib/dates";
 
 interface CrescimentoViewProps {
   militants: Militante[];
@@ -24,12 +25,15 @@ const MONTHS_FULL = [
 ];
 
 export function CrescimentoView({ militants }: CrescimentoViewProps) {
-  // Compute monthly admissions
+  const [ano, setAno] = useState<number>(currentYear());
+  const anos = useMemo(() => yearOptions(militants.map(m => parseInt(m.dataAdmissao.slice(0, 4), 10))), [militants]);
+
+  // Admissões por mês no ano seleccionado
   const monthlyAdmissions = useMemo(() => {
     const counts = Array(12).fill(0);
     militants.forEach(m => {
       const parts = m.dataAdmissao.split("-");
-      if (parts.length === 3) {
+      if (parts.length === 3 && parseInt(parts[0], 10) === ano) {
         const monthIndex = parseInt(parts[1], 10) - 1;
         if (monthIndex >= 0 && monthIndex < 12) {
           counts[monthIndex]++;
@@ -37,7 +41,7 @@ export function CrescimentoView({ militants }: CrescimentoViewProps) {
       }
     });
     return counts;
-  }, [militants]);
+  }, [militants, ano]);
 
   // Compute quarters
   const quarterlyStats = useMemo(() => {
@@ -75,13 +79,24 @@ export function CrescimentoView({ militants }: CrescimentoViewProps) {
   return (
     <div className="space-y-6" id="crescimento-view">
       {/* 1. Header */}
-      <div className="border-b border-zinc-200 pb-4" id="crescimento-header">
-        <h3 className="text-xl font-black text-zinc-950 uppercase tracking-wide">
-          Análise de Crescimento Organizacional
-        </h3>
-        <p className="text-xs text-zinc-500 mt-1">
-          Estatísticas detalhadas de novas admissões e acumulação de força partidária ao longo do ano de 2026.
-        </p>
+      <div className="border-b border-zinc-200 pb-4 flex flex-wrap items-end justify-between gap-3" id="crescimento-header">
+        <div>
+          <h3 className="text-xl font-black text-zinc-950 uppercase tracking-wide">
+            Análise de Crescimento Organizacional
+          </h3>
+          <p className="text-xs text-zinc-500 mt-1">
+            Estatísticas detalhadas de novas admissões e acumulação de força partidária ao longo do ano de {ano}.
+          </p>
+        </div>
+        <select
+          value={ano}
+          onChange={(e) => setAno(parseInt(e.target.value, 10))}
+          className="px-3 py-1.5 text-xs font-bold rounded-md bg-white border border-zinc-300 font-mono cursor-pointer"
+          aria-label="Ano de admissão"
+          id="crescimento-ano-select"
+        >
+          {anos.map(a => <option key={a} value={a}>{a}</option>)}
+        </select>
       </div>
 
       {/* 2. Quarter Stats Layout */}
@@ -109,7 +124,7 @@ export function CrescimentoView({ militants }: CrescimentoViewProps) {
         <div className="px-4 py-3 bg-zinc-950 border-b border-zinc-800 flex items-center gap-2">
           <Calendar className="w-4 h-4 text-[#F9D71C]" />
           <span className="text-xs font-black text-white uppercase tracking-wider">
-            Detalhamento de Fluxo Mensal - 2026
+            Detalhamento de Fluxo Mensal - {ano}
           </span>
         </div>
 

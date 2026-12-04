@@ -16,17 +16,20 @@ import {
   Menu,
   ChevronLeft,
   ChevronRight,
-  Calendar
+  Calendar,
+  UserCog,
+  ScrollText
 } from "lucide-react";
 import { ActiveTab } from "../types";
 
 interface SidebarProps {
   activeTab: ActiveTab;
   setActiveTab: (tab: ActiveTab) => void;
-  userRole?: string;
+  /** Módulos a que o perfil tem acesso (ver tabsPermitidas). */
+  permitidas: ActiveTab[];
 }
 
-export function Sidebar({ activeTab, setActiveTab, userRole = "Administrador" }: SidebarProps) {
+export function Sidebar({ activeTab, setActiveTab, permitidas }: SidebarProps) {
   const [isCollapsed, setIsCollapsed] = useState(true);
 
   // Keep the menu minimized by default; the user opens it explicitly.
@@ -49,16 +52,11 @@ export function Sidebar({ activeTab, setActiveTab, userRole = "Administrador" }:
     { id: "CRESCIMENTO" as ActiveTab, label: "CRESCIMENTO", icon: TrendingUp },
     { id: "PLANEAMENTO" as ActiveTab, label: "ACTIVIDADES", icon: Calendar },
     { id: "RELATORIOS" as ActiveTab, label: "RELATÓRIOS", icon: FileText },
+    { id: "UTILIZADORES" as ActiveTab, label: "UTILIZADORES", icon: UserCog },
+    { id: "AUDITORIA" as ActiveTab, label: "AUDITORIA", icon: ScrollText },
     { id: "INSTRUCOES" as ActiveTab, label: "INSTRUÇÕES", icon: HelpCircle },
-  ].filter(item => {
-    if (userRole === "Tesoureiro") {
-      return item.id === "DASHBOARD" || item.id === "MILITANTES" || item.id === "QUOTAS" || item.id === "RELATORIOS";
-    }
-    if (userRole === "Secretário") {
-      return item.id === "DASHBOARD" || item.id === "MILITANTES" || item.id === "RELATORIOS";
-    }
-    return true; // Administrador
-  });
+  ].filter(item => permitidas.includes(item.id));
+
 
   return (
     <aside 

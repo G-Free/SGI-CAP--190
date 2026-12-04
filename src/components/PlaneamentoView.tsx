@@ -31,126 +31,75 @@ import {
   UserCheck
 } from "lucide-react";
 import { Actividade, UserSession, Militante } from "../types";
+import { useData } from "../data/DataProvider";
+import { usePode } from "../auth/sessao";
+import { currentYear, todayISO } from "../lib/dates";
 
 interface PlaneamentoViewProps {
   userSession?: UserSession;
   militants?: Militante[];
-  onUpdateMilitante?: (m: Militante) => void;
   onAddNotification?: (notif: { type: "success" | "info" | "warning"; title: string; message: string }) => void;
 }
 
-const DEFAULT_ACTIVIDADES: Actividade[] = [
-  {
-    id: "act-1",
-    titulo: "Campanha de Mobilização de Bairro - Ingombota",
-    descricao: "Acção de sensibilização porta a porta e contacto com moradores para distribuição do manifesto e materiais informativos.",
-    data: "2026-07-04",
-    local: "Comunidade da Ingombota Central, Luanda",
-    responsavel: "Isabel Carolina Ginga",
-    estado: "Planeada",
-    tipo: "Mobilização",
-    custoPrevisto: 150000
-  },
-  {
-    id: "voter-campaign-activity",
-    titulo: "Campanha Extraordinária de Recenseamento e Registo Eleitoral 2026",
-    descricao: "Mapeamento de regularidade cívica dos militantes do CAP-190 para as próximas eleições. Esta actividade tem impacto extraordinário e temporário em todo o sistema.",
-    data: "2026-06-30",
-    local: "CAP-190 e Zonas Adjacentes",
-    responsavel: "Secretaria para Assuntos Políticos e Eleitorais",
-    estado: "Em Progresso",
-    tipo: "Atividade Extraordinária Temporária",
-    custoPrevisto: 500000
-  },
-  {
-    id: "act-2",
-    titulo: "Assembleia de Balanço do CAP-190",
-    descricao: "Reunião de militantes para prestação de contas orçamentais, análise da taxa de adimplência de quotas e metas do trimestre.",
-    data: "2026-07-12",
-    local: "Sede do Comité de Especialidade, Luanda",
-    responsavel: "João Baptista Kiala",
-    estado: "Planeada",
-    tipo: "Reunião",
-    custoPrevisto: 30000
-  },
-  {
-    id: "act-3",
-    titulo: "Doação de Cestas e Apoio Social Comunitário",
-    descricao: "Acção social de solidariedade para famílias vulneráveis da comuna, providenciando bens alimentares e apoio essencial.",
-    data: "2026-06-25",
-    local: "Zona Periurbana da Ingombota",
-    responsavel: "Maria da Conceição Neto",
-    estado: "Concluída",
-    tipo: "Apoio Social",
-    custoPrevisto: 450000
-  },
-  {
-    id: "act-4",
-    titulo: "Palestra de Formação Cívica e Política",
-    descricao: "Seminário intensivo sobre liderança de proximidade, história do partido e capacitação ideológica da juventude.",
-    data: "2026-07-20",
-    local: "Anfiteatro Provincial de Luanda",
-    responsavel: "Ana Paula de Carvalho",
-    estado: "Em Progresso",
-    tipo: "Formação",
-    custoPrevisto: 200000
-  }
-];
+const TIPO_CAMPANHA: Actividade["tipo"] = "Atividade Extraordinária Temporária";
 
-export function PlaneamentoView({ userSession, militants = [], onUpdateMilitante, onAddNotification }: PlaneamentoViewProps) {
-  // Voter registration campaign toggle
-  const [campanhaEleitoralActiva, setCampanhaEleitoralActiva] = useState(() => {
-    const saved = localStorage.getItem("mpla_campanha_activa");
-    return saved !== "false"; // default to true
-  });
-
-  // Campaign completion state
-  const [campanhaConcluida, setCampanhaConcluida] = useState(() => {
-    const saved = localStorage.getItem("mpla_campanha_concluida");
-    return saved === "true"; // default to false
-  });
+export function PlaneamentoView({ userSession, militants = [], onAddNotification }: PlaneamentoViewProps) {
+  const data = useData();
+  const pode = usePode();
+  const podeEditar = pode("actividades.editar");
+  const podeCampanha = pode("campanha.configurar");
+  const semPermissao = () =>
+    onAddNotification?.({ type: "warning", title: "Sem permissão", message: "O seu perfil não permite alterar actividades." });
+  const campanhaEleitoralActiva = data.campanhaActiva;
+  const campanhaConcluida = data.campanhaConcluida;
+  const anoActual = currentYear();
 
   // Report Modal Open State
   const [isReportOpen, setIsReportOpen] = useState(false);
 
-  // Toggle active campaign and sync to localStorage
-  const handleToggleCampanha = (val: boolean) => {
-    setCampanhaEleitoralActiva(val);
-    localStorage.setItem("mpla_campanha_activa", String(val));
-    if (onAddNotification) {
-      onAddNotification({
-        type: "info",
-        title: val ? "Impacto Eleitoral Activado" : "Impacto Eleitoral Desactivado",
-        message: val 
-          ? "As colunas e filtros eleitorais estão agora ativos no módulo de Militantes." 
-          : "As colunas eleitorais foram ocultadas do módulo de Militantes."
-      });
+  /** Mantém a flag "campanha concluída" alinhada com o estado da actividade extraordinária. */
+  const sincronizarCampanha = async (estado: Actividade["estado"]) => {
+    const concluida = estado === "Concluída";
+    if (concluida !== campanhaConcluida) {
+      await data.setSetting("campanha_concluida", concluida);
     }
+    if (concluida) setIsReportOpen(true);
   };
 
-  // Toggle finish/reopen campaign
-  const handleToggleConcluirCampanha = () => {
+  const handleToggleCampanha = async (val: boolean) => {
+    if (!podeCampanha) return semPermissao();
+    if (!(await data.setSetting("campanha_activa", val))) return;
+    onAddNotification?.({
+      type: "info",
+      title: val ? "Impacto Eleitoral Activado" : "Impacto Eleitoral Desactivado",
+      message: val
+        ? "As colunas e filtros eleitorais estão agora activos no módulo de Militantes."
+        : "As colunas eleitorais foram ocultadas do módulo de Militantes."
+    });
+  };
+
+  const handleToggleConcluirCampanha = async () => {
+    if (!podeCampanha) return semPermissao();
     const nextVal = !campanhaConcluida;
-    setCampanhaConcluida(nextVal);
-    localStorage.setItem("mpla_campanha_concluida", String(nextVal));
-    
+    if (!(await data.setSetting("campanha_concluida", nextVal))) return;
+    const act = data.actividades.find(a => a.tipo === TIPO_CAMPANHA);
+    if (act) {
+      const { id, ...resto } = act;
+      await data.updateActividade(id, { ...resto, estado: nextVal ? "Concluída" : "Em Progresso" });
+    }
     if (nextVal) {
-      if (onAddNotification) {
-        onAddNotification({
-          type: "success",
-          title: "Campanha Eleitoral Finalizada!",
-          message: "O balanço foi concluído. O relatório oficial de fecho foi gerado com sucesso."
-        });
-      }
-      setIsReportOpen(true); // Automatically open the report modal on conclusion!
+      onAddNotification?.({
+        type: "success",
+        title: "Campanha Eleitoral Finalizada!",
+        message: "O balanço foi concluído. O relatório oficial de fecho foi gerado com sucesso."
+      });
+      setIsReportOpen(true);
     } else {
-      if (onAddNotification) {
-        onAddNotification({
-          type: "info",
-          title: "Campanha Reaberta",
-          message: "A campanha extraordinária de recenseamento foi reaberta para novos lançamentos."
-        });
-      }
+      onAddNotification?.({
+        type: "info",
+        title: "Campanha Reaberta",
+        message: "A campanha extraordinária de recenseamento foi reaberta para novos lançamentos."
+      });
     }
   };
 
@@ -225,57 +174,7 @@ export function PlaneamentoView({ userSession, militants = [], onUpdateMilitante
     return list.filter(m => m.registoEleitoral !== "Registado").slice(0, 15);
   }, [militants]);
 
-  // Load activities from localStorage or defaults
-  const [actividades, setActividades] = useState<Actividade[]>(() => {
-    let list = DEFAULT_ACTIVIDADES;
-    if (typeof window !== "undefined") {
-      const stored = localStorage.getItem("mpla_actividades");
-      if (stored) {
-        try {
-          list = JSON.parse(stored);
-        } catch (e) {
-          console.error("Error loading activities, fallback to default", e);
-        }
-      }
-    }
-
-    // Ensure the "voter-campaign-activity" exists in the list
-    const hasCampaign = list.some(a => a.id === "voter-campaign-activity");
-    if (!hasCampaign) {
-      list = [
-        ...list,
-        {
-          id: "voter-campaign-activity",
-          titulo: "Campanha Extraordinária de Recenseamento e Registo Eleitoral 2026",
-          descricao: "Mapeamento de regularidade cívica dos militantes do CAP-190 para as próximas eleições. Esta actividade tem impacto extraordinário e temporário em todo o sistema.",
-          data: "2026-06-30",
-          local: "CAP-190 e Zonas Adjacentes",
-          responsavel: "Secretaria para Assuntos Políticos e Eleitorais",
-          estado: "Em Progresso",
-          tipo: "Atividade Extraordinária Temporária",
-          custoPrevisto: 500000
-        }
-      ];
-    }
-
-    // Sync state with localStorage state mpla_campanha_concluida
-    const isConcluida = typeof window !== "undefined" && localStorage.getItem("mpla_campanha_concluida") === "true";
-    list = list.map(a => {
-      if (a.id === "voter-campaign-activity") {
-        return { ...a, estado: isConcluida ? "Concluída" : "Em Progresso" };
-      }
-      return a;
-    });
-
-    return list;
-  });
-
-  // Save changes
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      localStorage.setItem("mpla_actividades", JSON.stringify(actividades));
-    }
-  }, [actividades]);
+  const actividades = data.actividades;
 
   // Search & Filter state
   const [searchTerm, setSearchTerm] = useState("");
@@ -325,10 +224,11 @@ export function PlaneamentoView({ userSession, militants = [], onUpdateMilitante
   }, [actividades, searchTerm, selectedTipo, selectedEstado]);
 
   const handleOpenCreateForm = () => {
+    if (!podeEditar) return semPermissao();
     setEditingId(null);
     setFormTitulo("");
     setFormDescricao("");
-    setFormData(new Date().toISOString().split("T")[0]);
+    setFormData(todayISO());
     setFormLocal("Sede do Comité CAP-190, Luanda");
     setFormResponsavel(userSession?.nome || "");
     setFormEstado("Planeada");
@@ -338,6 +238,7 @@ export function PlaneamentoView({ userSession, militants = [], onUpdateMilitante
   };
 
   const handleOpenEditForm = (act: Actividade) => {
+    if (!podeEditar) return semPermissao();
     setEditingId(act.id);
     setFormTitulo(act.titulo);
     setFormDescricao(act.descricao);
@@ -350,134 +251,64 @@ export function PlaneamentoView({ userSession, militants = [], onUpdateMilitante
     setIsFormOpen(true);
   };
 
-  const handleSubmitForm = (e: React.FormEvent) => {
+  const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formTitulo.trim() || !formData || !formLocal.trim() || !formResponsavel.trim()) {
       alert("Preencha todos os campos obrigatórios (*).");
       return;
     }
 
-    const costNum = parseInt(formCusto, 10) || 0;
+    const costNum = Math.max(0, parseInt(formCusto, 10) || 0);
+    const dados: Omit<Actividade, "id"> = {
+      titulo: formTitulo,
+      descricao: formDescricao,
+      data: formData,
+      local: formLocal,
+      responsavel: formResponsavel,
+      estado: formEstado,
+      tipo: formTipo,
+      custoPrevisto: costNum
+    };
 
-    if (editingId) {
-      // Edit
-      setActividades(prev => prev.map(a => {
-        if (a.id === editingId) {
-          return {
-            ...a,
-            titulo: formTitulo,
-            descricao: formDescricao,
-            data: formData,
-            local: formLocal,
-            responsavel: formResponsavel,
-            estado: formEstado,
-            tipo: formTipo,
-            custoPrevisto: costNum
-          };
-        }
-        return a;
-      }));
+    const ok = editingId ? await data.updateActividade(editingId, dados) : await data.addActividade(dados);
+    if (!ok) return;
 
-      // Sync if special type
-      if (formTipo === "Atividade Extraordinária Temporária") {
-        const nextVal = formEstado === "Concluída";
-        setCampanhaConcluida(nextVal);
-        localStorage.setItem("mpla_campanha_concluida", String(nextVal));
-        if (nextVal) {
-          setIsReportOpen(true);
-        }
-      }
+    if (formTipo === TIPO_CAMPANHA) await sincronizarCampanha(formEstado);
 
-      if (onAddNotification) {
-        onAddNotification({
-          type: "success",
-          title: "Actividade Actualizada",
-          message: `A actividade "${formTitulo}" foi modificada com sucesso.`
-        });
-      }
-    } else {
-      // Create
-      const newAct: Actividade = {
-        id: `act-${Date.now()}`,
-        titulo: formTitulo,
-        descricao: formDescricao,
-        data: formData,
-        local: formLocal,
-        responsavel: formResponsavel,
-        estado: formEstado,
-        tipo: formTipo,
-        custoPrevisto: costNum
-      };
-
-      setActividades(prev => [...prev, newAct]);
-
-      // Sync if special type
-      if (formTipo === "Atividade Extraordinária Temporária") {
-        const nextVal = formEstado === "Concluída";
-        setCampanhaConcluida(nextVal);
-        localStorage.setItem("mpla_campanha_concluida", String(nextVal));
-        if (nextVal) {
-          setIsReportOpen(true);
-        }
-      }
-
-      if (onAddNotification) {
-        onAddNotification({
-          type: "success",
-          title: "Nova Actividade Criada",
-          message: `Planeamento registado com sucesso: "${formTitulo}".`
-        });
-      }
-    }
-
+    onAddNotification?.({
+      type: "success",
+      title: editingId ? "Actividade Actualizada" : "Nova Actividade Criada",
+      message: editingId
+        ? `A actividade "${formTitulo}" foi modificada com sucesso.`
+        : `Planeamento registado com sucesso: "${formTitulo}".`
+    });
     setIsFormOpen(false);
   };
 
-  const handleDeleteActividade = (id: string, titulo: string) => {
-    if (confirm(`Pretende mesmo eliminar a actividade planeada: "${titulo}"?`)) {
-      setActividades(prev => prev.filter(a => a.id !== id));
-      if (onAddNotification) {
-        onAddNotification({
-          type: "warning",
-          title: "Actividade Eliminada",
-          message: `A actividade "${titulo}" foi removida do diário de planeamento.`
-        });
-      }
+  const handleDeleteActividade = async (id: string, titulo: string) => {
+    if (!podeEditar) return semPermissao();
+    if (!confirm(`Pretende mesmo eliminar a actividade planeada: "${titulo}"?`)) return;
+    if (await data.deleteActividade(id)) {
+      onAddNotification?.({
+        type: "warning",
+        title: "Actividade Eliminada",
+        message: `A actividade "${titulo}" foi removida do diário de planeamento.`
+      });
     }
   };
 
-  const handleQuickChangeEstado = (id: string, novoEstado: Actividade["estado"], titulo: string) => {
-    // Update state list
-    setActividades(prev => {
-      const updated = prev.map(a => {
-        if (a.id === id) {
-          return { ...a, estado: novoEstado };
-        }
-        return a;
-      });
-
-      // Find if we just updated a special type
-      const targetAct = updated.find(a => a.id === id);
-      if (targetAct && targetAct.tipo === "Atividade Extraordinária Temporária") {
-        const nextVal = novoEstado === "Concluída";
-        setCampanhaConcluida(nextVal);
-        localStorage.setItem("mpla_campanha_concluida", String(nextVal));
-        if (nextVal) {
-          // Open report modal automatically!
-          setTimeout(() => setIsReportOpen(true), 100);
-        }
-      }
-
-      return updated;
+  const handleQuickChangeEstado = async (id: string, novoEstado: Actividade["estado"], titulo: string) => {
+    if (!podeEditar) return semPermissao();
+    const act = actividades.find(a => a.id === id);
+    if (!act) return;
+    const { id: _id, ...resto } = act;
+    if (!(await data.updateActividade(id, { ...resto, estado: novoEstado }))) return;
+    if (act.tipo === TIPO_CAMPANHA) await sincronizarCampanha(novoEstado);
+    onAddNotification?.({
+      type: "info",
+      title: "Estado Actualizado",
+      message: `Actividade "${titulo}" alterada para o estado: ${novoEstado}.`
     });
-
-    if (onAddNotification) {
-      onAddNotification({
-        type: "info",
-        title: "Estado Actualizado",
-        message: `Actividade "${titulo}" alterada para o estado: ${novoEstado}.`
-      });
-    }
   };
 
   const formatAKZ = (val: number) => {
@@ -499,14 +330,14 @@ export function PlaneamentoView({ userSession, militants = [], onUpdateMilitante
             Gira a agenda política, mobilizações comunitárias, assembleias de comissão de bairro e acções de solidariedade.
           </p>
         </div>
-        <button
+        {podeEditar && <button
           onClick={handleOpenCreateForm}
           className="bg-red-700 hover:bg-red-800 text-white px-4 py-2 rounded-lg text-xs font-black uppercase tracking-wider transition-all shadow-md flex items-center justify-center gap-2 cursor-pointer self-start sm:self-auto"
           id="btn-add-activity"
         >
           <Plus className="w-4 h-4 text-[#F9D71C]" />
           <span>Planear Actividade</span>
-        </button>
+        </button>}
       </div>
 
       {/* 2. Key Metrics Summary Row */}
@@ -621,13 +452,13 @@ export function PlaneamentoView({ userSession, militants = [], onUpdateMilitante
         <div className="bg-white border border-zinc-200 rounded-xl p-12 text-center text-zinc-400 font-bold" id="planeamento-empty-state">
           <Calendar className="w-10 h-10 text-zinc-300 mx-auto mb-3" />
           <p className="text-sm">Nenhuma actividade registada coincide com os filtros actuais.</p>
-          <button 
+          {podeEditar && <button 
             onClick={handleOpenCreateForm}
             className="mt-4 px-3 py-1.5 bg-zinc-950 text-white hover:text-[#F9D71C] font-black text-xs uppercase tracking-wider rounded-lg transition-all cursor-pointer"
             id="empty-btn-create"
           >
             Planear Primeira Actividade
-          </button>
+          </button>}
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6" id="planeamento-grid-cards">
@@ -1019,7 +850,7 @@ export function PlaneamentoView({ userSession, militants = [], onUpdateMilitante
               <div className="flex items-center gap-2">
                 <FileText className="w-5 h-5 text-yellow-400" />
                 <h4 className="text-xs font-black uppercase tracking-wider text-white">
-                  Relatório Oficial de Balanço • Recenseamento 2026
+                  Relatório Oficial de Balanço • Recenseamento {anoActual}
                 </h4>
               </div>
               <div className="flex items-center gap-2">

@@ -3,407 +3,313 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from "react";
+import React, { Suspense, lazy, useCallback, useEffect, useState } from "react";
 import { Header } from "./components/Header";
 import { Sidebar } from "./components/Sidebar";
-import { DashboardView } from "./components/DashboardView";
-import { MilitantesView } from "./components/MilitantesView";
-import { QuotasView } from "./components/QuotasView";
-import { IndicadoresView } from "./components/IndicadoresView";
-import { CrescimentoView } from "./components/CrescimentoView";
-import { RelatoriosView } from "./components/RelatoriosView";
-import { InstrucoesView } from "./components/InstrucoesView";
-import { PlaneamentoView } from "./components/PlaneamentoView";
-import { LoginScreen } from "./components/LoginScreen";
-import { ActiveTab, Militante, QuotaPayment, UserSession, AppNotification } from "./types";
-import { loadData, saveData } from "./mockData";
+import { AuthGate, AlterarPasswordModal } from "./auth/AuthGate";
+import { DataProvider, useData, type NovaQuotaInput } from "./data/DataProvider";
+import { supabaseConfigured } from "./lib/supabase";
+import { MONTHS_FULL } from "./lib/dates";
+import { tabsPermitidas } from "./lib/permissoes";
+import { SessaoProvider } from "./auth/sessao";
+import type { ActiveTab, AppNotification, Militante, UserSession } from "./types";
+
+// Divisão de código: cada módulo é carregado só quando é aberto.
+const DashboardView = lazy(() => import("./components/DashboardView").then(m => ({ default: m.DashboardView })));
+const MilitantesView = lazy(() => import("./components/MilitantesView").then(m => ({ default: m.MilitantesView })));
+const QuotasView = lazy(() => import("./components/QuotasView").then(m => ({ default: m.QuotasView })));
+const IndicadoresView = lazy(() => import("./components/IndicadoresView").then(m => ({ default: m.IndicadoresView })));
+const CrescimentoView = lazy(() => import("./components/CrescimentoView").then(m => ({ default: m.CrescimentoView })));
+const RelatoriosView = lazy(() => import("./components/RelatoriosView").then(m => ({ default: m.RelatoriosView })));
+const InstrucoesView = lazy(() => import("./components/InstrucoesView").then(m => ({ default: m.InstrucoesView })));
+const PlaneamentoView = lazy(() => import("./components/PlaneamentoView").then(m => ({ default: m.PlaneamentoView })));
+const UtilizadoresView = lazy(() => import("./components/utilizadores/UtilizadoresView").then(m => ({ default: m.UtilizadoresView })));
+const AuditoriaView = lazy(() => import("./components/auditoria/AuditoriaView").then(m => ({ default: m.AuditoriaView })));
+
+type NotifType = AppNotification["type"];
+
+
+const formatAKZ = (val: number) =>
+  new Intl.NumberFormat("pt-AO", { style: "currency", currency: "AOA", maximumFractionDigits: 0 })
+    .format(val).replace("Kz", "AKZ").trim();
 
 export default function App() {
-  // Authentication State
-  const [userSession, setUserSession] = useState<UserSession | null>(null);
-
-  // Theme Selection State
   const [theme, setTheme] = useState<"light" | "dark">(() => {
-    const saved = localStorage.getItem("mpla_theme");
-    return saved === "dark" ? "dark" : "light";
+    try {
+      return localStorage.getItem("mpla_theme") === "dark" ? "dark" : "light";
+    } catch {
+      return "light";
+    }
   });
 
-  // Handle toggling theme
   const toggleTheme = () => {
     setTheme(prev => {
       const next = prev === "light" ? "dark" : "light";
-      localStorage.setItem("mpla_theme", next);
+      try { localStorage.setItem("mpla_theme", next); } catch { /* ignorar */ }
       return next;
     });
   };
 
-  // Sync theme class with document element
   useEffect(() => {
-    const root = window.document.documentElement;
-    if (theme === "dark") {
-      root.classList.add("dark");
-    } else {
-      root.classList.remove("dark");
-    }
+    document.documentElement.classList.toggle("dark", theme === "dark");
   }, [theme]);
 
-  // State for militants and payments
-  const [militants, setMilitants] = useState<Militante[]>([]);
-  const [payments, setPayments] = useState<QuotaPayment[]>([]);
-
-  // Notifications State
-  const [notifications, setNotifications] = useState<AppNotification[]>([]);
-  const [toasts, setToasts] = useState<AppNotification[]>([]);
-  
-  // Active Navigation Tab
-  const [activeTab, setActiveTab] = useState<ActiveTab>("DASHBOARD");
-
-  // Load initial data, session and notifications on mount
+  // Limpeza de dados antigos da versão protótipo (dados pessoais no navegador).
   useEffect(() => {
-    const data = loadData();
-    setMilitants(data.militants);
-    setPayments(data.payments);
-
-    const savedSession = localStorage.getItem("mpla_cap190_session");
-    if (savedSession) {
-      try {
-        setUserSession(JSON.parse(savedSession));
-      } catch (e) {
-        localStorage.removeItem("mpla_cap190_session");
-      }
-    }
-
-    const savedNotifications = localStorage.getItem("mpla_notifications");
-    if (savedNotifications) {
-      try {
-        setNotifications(JSON.parse(savedNotifications));
-      } catch (e) {
-        localStorage.removeItem("mpla_notifications");
-      }
-    } else {
-      // Seed some initial notifications so the app looks alive
-      const initialNotifs: AppNotification[] = [
-        {
-          id: "seed-notif-1",
-          type: "success",
-          title: "Sessão Iniciada",
-          message: "Acesso ao painel administrativo CAP-190 estabelecido com sucesso.",
-          timestamp: "Há momentos",
-          read: false
-        },
-        {
-          id: "seed-notif-2",
-          type: "info",
-          title: "Sincronização Concluída",
-          message: "Banco de dados local sincronizado com 350 militantes registados.",
-          timestamp: "Há 5 minutos",
-          read: true
-        }
-      ];
-      setNotifications(initialNotifs);
-      localStorage.setItem("mpla_notifications", JSON.stringify(initialNotifs));
-    }
+    try {
+      ["mpla_militantes", "mpla_payments", "mpla_cap190_session", "mpla_notifications", "mpla_actividades",
+        "mpla_campanha_activa", "mpla_campanha_concluida", "cap190_quota_beneficiaries",
+        "cap190_quota_distribution_approvals"].forEach(k => localStorage.removeItem(k));
+    } catch { /* ignorar */ }
   }, []);
 
-  const handleLoginSuccess = (session: UserSession) => {
-    setUserSession(session);
-    localStorage.setItem("mpla_cap190_session", JSON.stringify(session));
-    addNotification("success", "Sessão Iniciada", `Bem-vindo de volta, camarada ${session.nome}!`);
-  };
+  // Notificações: só em memória (contêm nomes de militantes).
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const [toasts, setToasts] = useState<AppNotification[]>([]);
 
-  const handleLogout = () => {
-    setUserSession(null);
-    localStorage.removeItem("mpla_cap190_session");
-  };
-
-  // Helper to add notification
-  const addNotification = (type: "success" | "info" | "warning" | "error", title: string, message: string) => {
-    const timeStr = new Date().toLocaleTimeString("pt-AO", { hour: "2-digit", minute: "2-digit" });
-    const dateStr = new Date().toLocaleDateString("pt-AO");
-    
-    const newNotification: AppNotification = {
-      id: `notif-${Date.now()}-${Math.random().toString(36).substr(2, 5)}`,
+  const addNotification = useCallback((type: NotifType, title: string, message: string) => {
+    const now = new Date();
+    const n: AppNotification = {
+      id: `notif-${now.getTime()}-${Math.random().toString(36).slice(2, 7)}`,
       type,
       title,
       message,
-      timestamp: `${timeStr} - ${dateStr}`,
-      read: false
+      timestamp: `${now.toLocaleTimeString("pt-AO", { hour: "2-digit", minute: "2-digit" })} - ${now.toLocaleDateString("pt-AO")}`,
+      read: false,
     };
+    setNotifications(prev => [n, ...prev].slice(0, 100));
+    setToasts(prev => [n, ...prev]);
+    setTimeout(() => setToasts(prev => prev.filter(t => t.id !== n.id)), 4500);
+  }, []);
 
-    setNotifications(prev => {
-      const updated = [newNotification, ...prev];
-      localStorage.setItem("mpla_notifications", JSON.stringify(updated));
-      return updated;
-    });
+  if (!supabaseConfigured) {
+    return <ConfiguracaoEmFalta />;
+  }
 
-    // Add to active toast list
-    setToasts(prev => [newNotification, ...prev]);
-    setTimeout(() => {
-      setToasts(prev => prev.filter(t => t.id !== newNotification.id));
-    }, 4500);
-  };
+  return (
+    <>
+      <AuthGate theme={theme} onToggleTheme={toggleTheme}>
+        {(user, logout) => (
+          <SessaoProvider user={user}>
+          <DataProvider session={user} notify={addNotification}>
+            <Workspace
+              user={user}
+              logout={async () => { await logout(); setNotifications([]); }}
+              theme={theme}
+              toggleTheme={toggleTheme}
+              notifications={notifications}
+              setNotifications={setNotifications}
+              addNotification={addNotification}
+            />
+          </DataProvider>
+          </SessaoProvider>
+        )}
+      </AuthGate>
+      <Toasts toasts={toasts} />
+    </>
+  );
+}
 
-  const handleMarkAllAsRead = () => {
-    setNotifications(prev => {
-      const updated = prev.map(n => ({ ...n, read: true }));
-      localStorage.setItem("mpla_notifications", JSON.stringify(updated));
-      return updated;
-    });
-  };
+interface WorkspaceProps {
+  user: UserSession;
+  logout: () => Promise<void>;
+  theme: "light" | "dark";
+  toggleTheme: () => void;
+  notifications: AppNotification[];
+  setNotifications: React.Dispatch<React.SetStateAction<AppNotification[]>>;
+  addNotification: (type: NotifType, title: string, message: string) => void;
+}
 
-  const handleClearNotifications = () => {
-    setNotifications([]);
-    localStorage.removeItem("mpla_notifications");
-  };
+function Workspace({ user, logout, theme, toggleTheme, notifications, setNotifications, addNotification }: WorkspaceProps) {
+  const data = useData();
+  const [activeTab, setActiveTab] = useState<ActiveTab>("DASHBOARD");
+  const [alterarPassword, setAlterarPassword] = useState(false);
+  const permitidas = tabsPermitidas(user.permissoes);
+  const tab = permitidas.includes(activeTab) ? activeTab : "DASHBOARD";
+  const notif = (n: { type: NotifType; title: string; message: string }) => addNotification(n.type, n.title, n.message);
 
-  // Helper to sync and save to localStorage
-  const syncAndSave = (updatedMilitants: Militante[], updatedPayments: QuotaPayment[]) => {
-    setMilitants(updatedMilitants);
-    setPayments(updatedPayments);
-    saveData(updatedMilitants, updatedPayments);
-  };
-
-  // 1. Militante Handlers
-  const handleAddMilitante = (newMilitanteData: Omit<Militante, "id">) => {
-    const newId = `militante-${Date.now()}`;
-    const newMilitante: Militante = {
-      ...newMilitanteData,
-      id: newId
-    };
-    
-    const updatedMilitants = [newMilitante, ...militants];
-    syncAndSave(updatedMilitants, payments);
-
-    addNotification(
-      "success",
-      "Militante Registado",
-      `${newMilitante.nome} (${newMilitante.numeroCartao}) foi adicionado com sucesso ao CAP-190.`
-    );
-  };
-
-  const handleUpdateMilitante = (updatedMilitante: Militante) => {
-    const updatedMilitants = militants.map(m => m.id === updatedMilitante.id ? updatedMilitante : m);
-    
-    // Also update any payments registered with this militant to match the new name
-    const updatedPayments = payments.map(p => {
-      if (p.militanteId === updatedMilitante.id) {
-        return { ...p, militanteNome: updatedMilitante.nome };
-      }
-      return p;
-    });
-
-    syncAndSave(updatedMilitants, updatedPayments);
-
-    addNotification(
-      "info",
-      "Militante Atualizado",
-      `Os dados cadastrais de ${updatedMilitante.nome} foram atualizados com sucesso.`
-    );
-  };
-
-  const handleDeleteMilitante = (id: string) => {
-    const militantToDelete = militants.find(m => m.id === id);
-    const updatedMilitants = militants.filter(m => m.id !== id);
-    // Also delete any payments associated with this militant
-    const updatedPayments = payments.filter(p => p.militanteId !== id);
-    syncAndSave(updatedMilitants, updatedPayments);
-
-    if (militantToDelete) {
-      addNotification(
-        "error",
-        "Militante Removido",
-        `O registo de ${militantToDelete.nome} (${militantToDelete.numeroCartao}) foi excluído com sucesso.`
-      );
+  const handleAddMilitante = async (m: Omit<Militante, "id">) => {
+    if (await data.addMilitante(m)) {
+      addNotification("success", "Militante Registado", `${m.nome} (${m.numeroCartao}) foi adicionado ao CAP-190.`);
+      return true;
     }
+    return false;
   };
 
-  // 2. Payment Handlers
-  const handleAddPayment = (newPaymentData: Omit<QuotaPayment, "id"> | Omit<QuotaPayment, "id">[]) => {
-    const paymentsToAdd = Array.isArray(newPaymentData) ? newPaymentData : [newPaymentData];
-    
-    const newPayments = paymentsToAdd.map((p, idx) => ({
-      ...p,
-      id: `pay-${Date.now()}-${idx}-${Math.random().toString(36).substr(2, 5)}`
-    }));
-
-    const updatedPayments = [...newPayments, ...payments];
-    syncAndSave(militants, updatedPayments);
-
-    const monthNames = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
-    const formatAKZ = (val: number) => {
-      return new Intl.NumberFormat("pt-AO", { style: "currency", currency: "AOA", maximumFractionDigits: 0 })
-        .format(val).replace("Kz", "AKZ").trim();
-    };
-
-    if (paymentsToAdd.length === 1) {
-      const p = paymentsToAdd[0];
-      addNotification(
-        "success", 
-        "Quota Registada", 
-        `Quota de ${monthNames[p.mes - 1]}/${p.ano} para ${p.militanteNome} no valor de ${formatAKZ(p.valor)} foi recebida.`
-      );
-    } else if (paymentsToAdd.length > 1) {
-      const p = paymentsToAdd[0];
-      const totalAmount = paymentsToAdd.reduce((sum, item) => sum + item.valor, 0);
-      const listMonths = paymentsToAdd.map(item => monthNames[item.mes - 1].substring(0,3)).join(", ");
-      addNotification(
-        "success", 
-        "Pagamento Adiantado", 
-        `${paymentsToAdd.length} meses pagos em avanço para ${p.militanteNome} (${listMonths}) • Total: ${formatAKZ(totalAmount)}.`
-      );
+  const handleUpdateMilitante = async (m: Militante) => {
+    if (await data.updateMilitante(m)) {
+      addNotification("info", "Militante Actualizado", `Os dados cadastrais de ${m.nome} foram actualizados.`);
+      return true;
     }
+    return false;
   };
 
-  const handleTogglePayment = (id: string) => {
-    let changedPayment: QuotaPayment | undefined;
-    const updatedPayments = payments.map(p => {
-      if (p.id === id) {
-        changedPayment = { ...p, pago: !p.pago };
-        return changedPayment;
-      }
-      return p;
-    });
-    syncAndSave(militants, updatedPayments);
-
-    if (changedPayment) {
-      const action = changedPayment.pago ? "Validado" : "Estornado";
-      const monthNames = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
-      addNotification(
-        changedPayment.pago ? "success" : "warning",
-        `Quota ${action}`,
-        `Quota de ${monthNames[changedPayment.mes - 1]} para ${changedPayment.militanteNome} foi ${action.toLowerCase()} com sucesso.`
-      );
+  const handleDeleteMilitante = async (id: string, motivo: string) => {
+    const alvo = data.militants.find(m => m.id === id);
+    if (await data.deleteMilitante(id, motivo)) {
+      addNotification("warning", "Militante Eliminado",
+        `${alvo?.nome ?? "O militante"} foi eliminado. O histórico de quotas foi preservado.`);
+      return true;
     }
+    return false;
   };
 
-  const handleDeletePayment = (id: string) => {
-    const paymentToDelete = payments.find(p => p.id === id);
-    const updatedPayments = payments.filter(p => p.id !== id);
-    syncAndSave(militants, updatedPayments);
-
-    if (paymentToDelete) {
-      const monthNames = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
-      addNotification(
-        "error",
-        "Registo de Quota Removido",
-        `Pagamento de quota de ${monthNames[paymentToDelete.mes - 1]}/${paymentToDelete.ano} para ${paymentToDelete.militanteNome} foi excluído.`
-      );
+  const handleAddPayment = async (entrada: NovaQuotaInput | NovaQuotaInput[]) => {
+    const lote = Array.isArray(entrada) ? entrada : [entrada];
+    if (lote.length === 0) return false;
+    if (!(await data.addPayments(lote))) return false;
+    const nome = data.militants.find(m => m.id === lote[0].militanteId)?.nome ?? "";
+    if (lote.length === 1) {
+      const p = lote[0];
+      addNotification("success", "Quota Registada",
+        `Quota de ${MONTHS_FULL[p.mes - 1]}/${p.ano} de ${nome} no valor de ${formatAKZ(p.valor)}.`);
+    } else {
+      const total = lote.reduce((s, q) => s + q.valor, 0);
+      const meses = lote.map(q => MONTHS_FULL[q.mes - 1].slice(0, 3)).join(", ");
+      addNotification("success", "Pagamento Adiantado", `${lote.length} meses pagos para ${nome} (${meses}) • Total: ${formatAKZ(total)}.`);
     }
+    return true;
   };
 
-  if (!userSession) {
-    return <LoginScreen onLoginSuccess={handleLoginSuccess} theme={theme} onToggleTheme={toggleTheme} />;
+  const handleEstornar = async (id: string, motivo: string) => {
+    const p = data.payments.find(x => x.id === id);
+    if (await data.estornarPayment(id, motivo)) {
+      if (p) addNotification("warning", "Quota Estornada",
+        `Quota de ${MONTHS_FULL[p.mes - 1]}/${p.ano} de ${p.militanteNome} foi estornada. Motivo: ${motivo}`);
+      return true;
+    }
+    return false;
+  };
+
+  if (data.loading) {
+    return <div className="h-screen flex items-center justify-center text-xs font-bold text-zinc-500">A carregar dados…</div>;
   }
 
   return (
     <div className={`h-screen flex flex-col overflow-hidden transition-colors duration-300 ${
       theme === "dark" ? "bg-zinc-950 text-white" : "bg-zinc-50 text-zinc-900"
     }`} id="app-workspace">
-      {/* Dynamic Header with Notifications */}
-      <Header 
-        userSession={userSession} 
-        onLogout={handleLogout} 
+      <Header
+        userSession={user}
+        onLogout={() => void logout()}
+        onChangePassword={() => setAlterarPassword(true)}
         notifications={notifications}
-        onMarkAllAsRead={handleMarkAllAsRead}
-        onClearNotifications={handleClearNotifications}
+        onMarkAllAsRead={() => setNotifications(prev => prev.map(n => ({ ...n, read: true })))}
+        onClearNotifications={() => setNotifications([])}
         theme={theme}
         onToggleTheme={toggleTheme}
       />
 
-      {/* Main body: Sidebar + Content panel */}
       <div className="flex-1 flex flex-col md:flex-row min-h-0 relative" id="app-body">
-        {/* Left Side menu */}
-        <Sidebar activeTab={activeTab} setActiveTab={setActiveTab} userRole={userSession.role} />
+        <Sidebar activeTab={tab} setActiveTab={setActiveTab} permitidas={permitidas} />
 
-        {/* Dynamic center panel with content views */}
         <main className="flex-1 p-4 md:p-6 lg:p-8 overflow-y-auto select-text bg-zinc-50/50" id="main-content">
-          {activeTab === "DASHBOARD" && (
-            <DashboardView 
-              militants={militants} 
-              payments={payments} 
-              notifications={notifications}
-              onNavigate={(target) => setActiveTab(target)} 
-              onAddPayment={handleAddPayment}
-              onAddNotification={(notif) => addNotification(notif.type, notif.title, notif.message)}
-              userRole={userSession.role}
-            />
+          {data.loadError && (
+            <div className="mb-4 p-3 rounded-lg border border-red-200 bg-red-50 text-red-900 text-xs font-bold flex items-center justify-between gap-4">
+              <span>Não foi possível carregar os dados: {data.loadError}</span>
+              <button type="button" onClick={() => void data.reload()} className="underline cursor-pointer">Tentar novamente</button>
+            </div>
           )}
-          {activeTab === "MILITANTES" && (
-            <MilitantesView 
-              militants={militants}
-              payments={payments}
-              onAddMilitante={handleAddMilitante}
-              onUpdateMilitante={handleUpdateMilitante}
-              onDeleteMilitante={handleDeleteMilitante}
-              onAddNotification={(notif) => addNotification(notif.type, notif.title, notif.message)}
-              userRole={userSession.role}
-            />
-          )}
-          {activeTab === "QUOTAS" && (
-            <QuotasView 
-              militants={militants}
-              payments={payments}
-              onAddPayment={handleAddPayment}
-              onTogglePayment={handleTogglePayment}
-              onDeletePayment={handleDeletePayment}
-              userRole={userSession.role}
-            />
-          )}
-          {activeTab === "INDICADORES" && (
-            <IndicadoresView 
-              militants={militants}
-              payments={payments}
-            />
-          )}
-          {activeTab === "CRESCIMENTO" && (
-            <CrescimentoView 
-              militants={militants}
-            />
-          )}
-          {activeTab === "RELATORIOS" && (
-            <RelatoriosView 
-              militants={militants}
-              payments={payments}
-              userRole={userSession.role}
-            />
-          )}
-          {activeTab === "PLANEAMENTO" && (
-            <PlaneamentoView 
-              userSession={userSession}
-              onAddNotification={(notif) => addNotification(notif.type, notif.title, notif.message)}
-            />
-          )}
-          {activeTab === "INSTRUCOES" && (
-            <InstrucoesView />
-          )}
+          <Suspense fallback={<div className="text-xs font-bold text-zinc-400">A abrir módulo…</div>}>
+            {tab === "DASHBOARD" && (
+              <DashboardView
+                militants={data.militants}
+                payments={data.payments}
+                notifications={notifications}
+                onNavigate={target => setActiveTab(target)}
+                onAddPayment={handleAddPayment}
+                onAddNotification={notif}
+                userRole={user.role}
+              />
+            )}
+            {tab === "MILITANTES" && (
+              <MilitantesView
+                militants={data.militants}
+                payments={data.payments}
+                onAddMilitante={handleAddMilitante}
+                onUpdateMilitante={handleUpdateMilitante}
+                onDeleteMilitante={handleDeleteMilitante}
+                onAddNotification={notif}
+                userRole={user.role}
+              />
+            )}
+            {tab === "QUOTAS" && (
+              <QuotasView
+                militants={data.militants}
+                payments={data.payments}
+                onAddPayment={handleAddPayment}
+                onEstornarPayment={handleEstornar}
+                userRole={user.role}
+                userSession={user}
+              />
+            )}
+            {tab === "INDICADORES" && <IndicadoresView militants={data.militants} payments={data.payments} />}
+            {tab === "CRESCIMENTO" && <CrescimentoView militants={data.militants} />}
+            {tab === "RELATORIOS" && <RelatoriosView militants={data.militants} payments={data.payments} userRole={user.role} />}
+            {tab === "PLANEAMENTO" && (
+              <PlaneamentoView userSession={user} militants={data.militants} onAddNotification={notif} />
+            )}
+            {tab === "UTILIZADORES" && <UtilizadoresView userSession={user} onAddNotification={notif} />}
+            {tab === "AUDITORIA" && <AuditoriaView />}
+            {tab === "INSTRUCOES" && <InstrucoesView />}
+          </Suspense>
         </main>
       </div>
 
-      {/* Toast Notification Popups Overlays */}
-      <div className="fixed bottom-6 right-6 z-50 flex flex-col gap-3 max-w-sm w-full pointer-events-none" id="toast-container">
-        {toasts.map(toast => (
-          <div 
-            key={toast.id}
-            className={`pointer-events-auto p-4 rounded-xl border shadow-2xl flex gap-3 animate-in slide-in-from-bottom-5 duration-300 ${
-              toast.type === "success" ? "bg-zinc-950/95 border-emerald-500/30 text-emerald-100" :
-              toast.type === "warning" ? "bg-zinc-950/95 border-amber-500/30 text-amber-100" :
-              toast.type === "error" ? "bg-zinc-950/95 border-red-500/30 text-red-100" :
-              "bg-zinc-950/95 border-zinc-800 text-zinc-100"
-            }`}
-            id={`toast-${toast.id}`}
-          >
-            <div className="shrink-0 mt-0.5 flex items-center justify-center">
-              {toast.type === "success" && <span className="text-emerald-400 font-extrabold text-base">✓</span>}
-              {toast.type === "warning" && <span className="text-amber-400 font-extrabold text-base">⚠</span>}
-              {toast.type === "error" && <span className="text-red-400 font-extrabold text-base">✗</span>}
-              {toast.type === "info" && <span className="text-blue-400 font-extrabold text-base">ℹ</span>}
-            </div>
-            <div className="space-y-1">
-              <h5 className="font-extrabold text-xs uppercase tracking-wider text-white">{toast.title}</h5>
-              <p className="text-[11px] leading-normal font-medium text-zinc-300">{toast.message}</p>
-            </div>
+      {alterarPassword && (
+        <AlterarPasswordModal
+          onFechar={() => setAlterarPassword(false)}
+          onAlterada={() => {
+            setAlterarPassword(false);
+            addNotification("success", "Password alterada", "A sua nova password já está em uso.");
+          }}
+        />
+      )}
+    </div>
+  );
+}
+
+function Toasts({ toasts }: { toasts: AppNotification[] }) {
+  return (
+    <div className="fixed bottom-6 right-6 z-50 flex flex-col gap-3 max-w-sm w-full pointer-events-none" id="toast-container" aria-live="polite">
+      {toasts.map(toast => (
+        <div
+          key={toast.id}
+          className={`pointer-events-auto p-4 rounded-xl border shadow-2xl flex gap-3 animate-in slide-in-from-bottom-5 duration-300 ${
+            toast.type === "success" ? "bg-zinc-950/95 border-emerald-500/30 text-emerald-100" :
+            toast.type === "warning" ? "bg-zinc-950/95 border-amber-500/30 text-amber-100" :
+            toast.type === "error" ? "bg-zinc-950/95 border-red-500/30 text-red-100" :
+            "bg-zinc-950/95 border-zinc-800 text-zinc-100"
+          }`}
+          role={toast.type === "error" ? "alert" : "status"}
+        >
+          <div className="shrink-0 mt-0.5 flex items-center justify-center">
+            {toast.type === "success" && <span className="text-emerald-400 font-extrabold text-base">✓</span>}
+            {toast.type === "warning" && <span className="text-amber-400 font-extrabold text-base">⚠</span>}
+            {toast.type === "error" && <span className="text-red-400 font-extrabold text-base">✗</span>}
+            {toast.type === "info" && <span className="text-blue-400 font-extrabold text-base">ℹ</span>}
           </div>
-        ))}
+          <div className="space-y-1">
+            <h5 className="font-extrabold text-xs uppercase tracking-wider text-white">{toast.title}</h5>
+            <p className="text-[11px] leading-normal font-medium text-zinc-300">{toast.message}</p>
+          </div>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function ConfiguracaoEmFalta() {
+  return (
+    <div className="min-h-screen bg-[#09090b] text-zinc-200 flex items-center justify-center p-6">
+      <div className="max-w-lg space-y-3 text-sm">
+        <h1 className="text-xl font-black text-white">SGI CAP-190 — configuração em falta</h1>
+        <p>
+          Defina <code className="text-[#F9D71C]">VITE_SUPABASE_URL</code> e{" "}
+          <code className="text-[#F9D71C]">VITE_SUPABASE_ANON_KEY</code> no ficheiro <code>.env.local</code> (desenvolvimento)
+          ou nas variáveis de ambiente do alojamento, e volte a gerar a aplicação.
+        </p>
+        <p className="text-zinc-400">Consulte <code>docs/CONFIGURACAO.md</code> no repositório.</p>
       </div>
     </div>
   );

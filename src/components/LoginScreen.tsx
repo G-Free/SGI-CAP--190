@@ -23,75 +23,60 @@ import {
   Building,
   Flag
 } from "lucide-react";
-import { UserSession, UserRole } from "../types";
+import { supabase, supabaseConfigured } from "../lib/supabase";
 import { AngolaFlagSvg, Cap190BrandLogo, MplaCrestSvg } from "./Header";
 
 interface LoginScreenProps {
-  onLoginSuccess: (session: UserSession) => void;
   theme?: "light" | "dark";
   onToggleTheme?: () => void;
 }
 
-const PRESET_USERS = [
-  {
-    nome: "Dr. Manuel da Costa",
-    email: "admin@mpla.ao",
-    password: "admin123",
-    role: "Administrador" as UserRole,
-    description: "Gestão global de militantes, quotas e emissão de credenciais"
-  },
-  {
-    nome: "Engª. Albertina Francisco",
-    email: "tesouraria@mpla.ao",
-    password: "mpla2026",
-    role: "Tesoureiro" as UserRole,
-    description: "Controlo financeiro, matriz de pagamentos e balancete"
-  },
-  {
-    nome: "Dra. Amélia Neto",
-    email: "secretaria@mpla.ao",
-    password: "mpla190",
-    role: "Secretário" as UserRole,
-    description: "Gestão cadastral, diário de eventos e conformidade"
-  }
-];
-
-export function LoginScreen({ onLoginSuccess, theme = "dark", onToggleTheme }: LoginScreenProps) {
+export function LoginScreen({ theme = "dark", onToggleTheme }: LoginScreenProps) {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const handleLogin = (e: React.FormEvent) => {
+  const [info, setInfo] = useState<string | null>(null);
+
+  const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
+    setInfo(null);
+    if (!supabaseConfigured) {
+      setError("O sistema não está configurado (VITE_SUPABASE_URL / VITE_SUPABASE_ANON_KEY em falta).");
+      return;
+    }
     setLoading(true);
-
-    // Simulated network delay
-    setTimeout(() => {
-      const trimmedEmail = email.trim().toLowerCase();
-      const user = PRESET_USERS.find(
-        u => u.email.toLowerCase() === trimmedEmail && u.password === password
+    const { error: authError } = await supabase.auth.signInWithPassword({
+      email: email.trim().toLowerCase(),
+      password,
+    });
+    setLoading(false);
+    if (authError) {
+      // Mensagem genérica: não revelar se o email existe.
+      setError(
+        authError.status === 429
+          ? "Demasiadas tentativas. Aguarde alguns minutos e tente novamente."
+          : "Credenciais inválidas. Confirme o endereço e a password de acesso.",
       );
-
-      if (user) {
-        onLoginSuccess({
-          nome: user.nome,
-          email: user.email,
-          role: user.role
-        });
-      } else {
-        setError("Credenciais corporativas inválidas. Confirme o endereço e a password de acesso.");
-        setLoading(false);
-      }
-    }, 700);
+      setPassword("");
+    }
+    // Em caso de sucesso, o AuthGate reage ao evento SIGNED_IN.
   };
 
-  const handleApplyPreset = (preset: typeof PRESET_USERS[0]) => {
-    setEmail(preset.email);
-    setPassword(preset.password);
+  const handleRecuperar = async () => {
     setError(null);
+    setInfo(null);
+    const alvo = email.trim().toLowerCase();
+    if (!alvo) {
+      setError("Indique o seu email para receber a ligação de recuperação.");
+      return;
+    }
+    await supabase.auth.resetPasswordForEmail(alvo, { redirectTo: window.location.origin });
+    // Mesma resposta exista ou não a conta.
+    setInfo("Se o email estiver registado, receberá uma ligação para definir nova password.");
   };
 
   return (
@@ -315,6 +300,7 @@ export function LoginScreen({ onLoginSuccess, theme = "dark", onToggleTheme }: L
                 <Mail className="absolute left-3.5 top-3 w-4 h-4 text-zinc-500" />
                 <input
                   type="email"
+                  autoComplete="username"
                   required
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
@@ -340,6 +326,7 @@ export function LoginScreen({ onLoginSuccess, theme = "dark", onToggleTheme }: L
                 <Lock className="absolute left-3.5 top-3 w-4 h-4 text-zinc-500" />
                 <input
                   type={showPassword ? "text" : "password"}
+                  autoComplete="current-password"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -354,6 +341,7 @@ export function LoginScreen({ onLoginSuccess, theme = "dark", onToggleTheme }: L
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
+                  aria-label={showPassword ? "Ocultar password" : "Mostrar password"}
                   className="absolute right-3.5 top-3 text-zinc-500 hover:text-zinc-300 transition-colors cursor-pointer"
                   id="toggle-pass-visibility"
                 >
@@ -378,14 +366,31 @@ export function LoginScreen({ onLoginSuccess, theme = "dark", onToggleTheme }: L
                 </>
               )}
             </button>
+
+            <button
+              type="button"
+              onClick={handleRecuperar}
+              className={`w-full text-[10px] font-extrabold uppercase tracking-widest cursor-pointer ${
+                theme === "dark" ? "text-zinc-500 hover:text-zinc-300" : "text-zinc-400 hover:text-zinc-700"
+              }`}
+              id="login-forgot-password"
+            >
+              Esqueci-me da password
+            </button>
           </form>
+
+          {info && (
+            <p className={`text-[11px] font-bold p-3 rounded-lg border ${
+              theme === "dark" ? "bg-emerald-950/30 border-emerald-800/50 text-emerald-200" : "bg-emerald-50 border-emerald-200 text-emerald-900"
+            }`} id="login-info-box">{info}</p>
+          )}
         </div>
 
         {/* Footer/Copyright block on right side */}
         <div className={`text-center text-[9px] font-mono font-bold tracking-tight uppercase pt-6 lg:pt-0 ${
           theme === "dark" ? "text-zinc-600" : "text-zinc-400"
         }`} id="login-copyright">
-          © 2026 MPLA CAP-190 • SISTEMA DE GESTÃO INTEGRADA • LUANDA
+          © {new Date().getFullYear()} MPLA CAP-190 • SISTEMA DE GESTÃO INTEGRADA • LUANDA
         </div>
       </section>
 

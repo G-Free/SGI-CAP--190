@@ -4,6 +4,8 @@
  */
 
 import React, { useMemo } from "react";
+import { currentYear } from "../lib/dates";
+import { idade } from "../lib/quotas";
 import { 
   Percent, 
   TrendingUp, 
@@ -79,19 +81,20 @@ export function IndicadoresView({ militants, payments }: IndicadoresViewProps) {
     };
   }, [militants, payments]);
 
-  // Dynamic Monthly quota collection data for 2026
+  // Arrecadação mensal do ano corrente
+  const anoActual = currentYear();
   const chartData = useMemo(() => {
     return MONTHS_SHORT.map((name, index) => {
       const monthNum = index + 1;
       const monthlyTotal = payments
-        .filter(p => p.pago && p.mes === monthNum && p.ano === 2026)
+        .filter(p => p.pago && p.mes === monthNum && p.ano === anoActual)
         .reduce((sum, p) => sum + p.valor, 0);
       return {
         mes: name,
         "Quota Arrecadada": monthlyTotal
       };
     });
-  }, [payments]);
+  }, [payments, anoActual]);
 
   // Group by cargo / role
   const cargoStats = useMemo(() => {
@@ -118,9 +121,8 @@ export function IndicadoresView({ militants, payments }: IndicadoresViewProps) {
 
     militants.forEach((m) => {
       if (!m.dataNascimento) return;
-      const birthYear = parseInt(m.dataNascimento.split("-")[0], 10);
-      if (Number.isNaN(birthYear)) return;
-      const age = 2026 - birthYear;
+      const age = idade(m.dataNascimento);
+      if (age === undefined) return;
       const group = groups.find((item) => age >= item.min && age <= item.max);
       if (group) group.total++;
     });
@@ -161,7 +163,7 @@ export function IndicadoresView({ militants, payments }: IndicadoresViewProps) {
             <div className="flex items-center justify-between border-b border-zinc-100 pb-3 mb-4">
               <h4 className="text-xs font-black text-zinc-900 uppercase tracking-wider flex items-center gap-2">
                 <TrendingUp className="w-4.5 h-4.5 text-red-600" />
-                Evolução da Arrecadação Mensal de Quotas (2026)
+                Evolução da Arrecadação Mensal de Quotas ({anoActual})
               </h4>
               <span className="text-[10px] font-mono font-black text-emerald-700 bg-emerald-50 py-0.5 px-2.5 rounded-full border border-emerald-200">
                 Arrecadação Total: {formatAKZ(stats.totalQuotas)}

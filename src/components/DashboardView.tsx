@@ -38,13 +38,17 @@ import {
   BarChart,
 } from "recharts";
 import { Militante, QuotaPayment, AppNotification, ActiveTab } from "../types";
+import { useData, type NovaQuotaInput } from "../data/DataProvider";
+import { usePode } from "../auth/sessao";
+import { currentMonth as mesCorrente, currentYear as anoCorrente, todayISO, MONTHS_FULL } from "../lib/dates";
+import { emFaltaNoMes, idade, VALOR_QUOTA_PADRAO } from "../lib/quotas";
 
 interface DashboardViewProps {
   militants: Militante[];
   payments: QuotaPayment[];
   notifications?: AppNotification[];
   onNavigate: (tab: ActiveTab) => void;
-  onAddPayment: (p: Omit<QuotaPayment, "id">) => void;
+  onAddPayment: (p: NovaQuotaInput) => Promise<boolean>;
   onAddNotification?: (notif: { type: "success" | "info" | "warning" | "error"; title: string; message: string }) => void;
   userRole?: string;
 }
@@ -110,28 +114,9 @@ export function DashboardView({
     };
   }, [militants, payments]);
 
-  const [campanhaEleitoralActiva, setCampanhaEleitoralActiva] = useState(() => {
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem("mpla_campanha_activa");
-      return saved !== "false"; // default to true
-    }
-    return true;
-  });
-
-  const [campanhaConcluida, setCampanhaConcluida] = useState(() => {
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem("mpla_campanha_concluida");
-      return saved === "true"; // default to false
-    }
-    return false;
-  });
-
-  useEffect(() => {
-    if (typeof window !== "undefined") {
-      setCampanhaEleitoralActiva(localStorage.getItem("mpla_campanha_activa") !== "false");
-      setCampanhaConcluida(localStorage.getItem("mpla_campanha_concluida") === "true");
-    }
-  }, []);
+  const { campanhaActiva: campanhaEleitoralActiva, campanhaConcluida } = useData();
+  const pode = usePode();
+  const [quickPayAlvo, setQuickPayAlvo] = useState<Militante | null>(null);
 
   const voterStats = useMemo(() => {
     const list = militants || [];
@@ -216,24 +201,13 @@ export function DashboardView({
       .trim();
   };
 
-  // 5. Calculate overdue active militants for the current month (June 2026)
-  const currentMonth = 6;
-  const currentYear = 2026;
+  // 5. Militantes activos sem quota paga no mês corrente
+  const currentMonth = mesCorrente();
+  const currentYear = anoCorrente();
 
   const overdueMilitants = useMemo(() => {
     return militants.filter(m => {
-      if (m.estado !== "Activo") return false;
-      const joinMonthParts = m.dataAdmissao.split("-");
-      const joinYear = parseInt(joinMonthParts[0], 10);
-      const joinMonth = parseInt(joinMonthParts[1], 10);
-      
-      // Only require payment if member joined on or before this month/year
-      if (joinYear > currentYear || (joinYear === currentYear && joinMonth > currentMonth)) {
-        return false;
-      }
-      
-      const paid = payments.some(p => p.militanteId === m.id && p.mes === currentMonth && p.ano === currentYear && p.pago);
-      return !paid;
+      return emFaltaNoMes(m, payments, currentMonth, currentYear);
     });
   }, [militants, payments]);
 
@@ -254,8 +228,7 @@ export function DashboardView({
       .map(m => {
         let age = undefined;
         if (m.dataNascimento) {
-          const birthYear = parseInt(m.dataNascimento.split("-")[0], 10);
-          age = 2026 - birthYear; // Reference year is 2026
+          age = idade(m.dataNascimento);
         }
         return {
           ...m,
@@ -534,14 +507,14 @@ Secretariado do CAP-190`);
 
       </div>
 
-      {/* 📢 Campanha de Recenseamento e Registo Eleitoral 2026 */}
+      {/* 📢 Campanha de Recenseamento e Registo Eleitoral */}
       {campanhaEleitoralActiva && !campanhaConcluida && (
         <div className="bg-white rounded-xl border border-zinc-200 p-5 shadow-sm space-y-4 animate-in fade-in duration-300 mb-6" id="voter-campaign-dashboard-section">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-zinc-100 pb-3">
             <div className="space-y-0.5">
               <span className="text-[9px] font-black uppercase text-red-600 tracking-wider block">Impacto Eleitoral Activo</span>
               <h4 className="text-sm font-black text-zinc-900 uppercase tracking-tight flex items-center gap-1.5">
-                <span>📢 Recenseamento & Registo Eleitoral 2026</span>
+                <span>📢 Recenseamento & Registo Eleitoral {currentYear}</span>
                 {campanhaConcluida && (
                   <span className="text-[9px] font-black tracking-widest bg-emerald-50 text-emerald-700 border border-emerald-200 px-1.5 py-0.5 rounded-full uppercase">
                     ✓ Concluída
@@ -715,7 +688,7 @@ Secretariado do CAP-190`);
                     <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-red-600"></span>
                   </span>
                   <h4 className="text-xs font-black text-zinc-900 uppercase tracking-widest flex items-center gap-2">
-                    Quotas em Atraso (Junho)
+                    Quotas em Atraso ({MONTHS_FULL[currentMonth - 1]})
                   </h4>
                 </div>
                 <span className="text-[10px] font-mono font-black text-red-700 bg-red-50 py-0.5 px-2.5 rounded-full border border-red-200">
@@ -750,26 +723,14 @@ Secretariado do CAP-190`);
 
                         <div className="flex items-center gap-1.5 shrink-0">
                           {/* Quick Pay Action button */}
-                          <button
-                            onClick={() => {
-                              if (confirm(`Pretende registar pagamento de quota de 10.000 AKZ para o militante ${m.nome} (Mês de Junho/2026)?`)) {
-                                onAddPayment({
-                                  militanteId: m.id,
-                                  militanteNome: m.nome,
-                                  mes: 6, // June
-                                  ano: 2026,
-                                  valor: 10000,
-                                  pago: true,
-                                  dataPagamento: new Date().toISOString().split("T")[0]
-                                });
-                              }
-                            }}
+                          {pode("quotas.registar") && <button
+                            onClick={() => setQuickPayAlvo(m)}
                             className="px-2 py-1 bg-zinc-950 hover:bg-zinc-900 hover:text-yellow-400 text-white font-black text-[9px] rounded transition-all cursor-pointer flex items-center gap-1 shrink-0 shadow-sm"
                             id={`quick-pay-${m.id}`}
                           >
                             <Coins className="w-2.5 h-2.5 text-yellow-400" />
                             <span>Pagar</span>
-                          </button>
+                          </button>}
                         </div>
                       </div>
                     );
@@ -1033,7 +994,7 @@ Secretariado do CAP-190`);
           <div className="border-b border-zinc-100 pb-3 mb-4">
             <h4 className="text-xs font-black text-zinc-900 uppercase tracking-widest flex items-center gap-2">
               <span className="w-2.5 h-2.5 bg-zinc-900 rounded-full inline-block" />
-              Resumo Geral - 2026
+              Resumo Geral - {currentYear}
             </h4>
           </div>
 
@@ -1105,7 +1066,7 @@ Secretariado do CAP-190`);
           {/* Metas de Arrecadação Card */}
           <div className="bg-white rounded-lg border border-zinc-200 p-5 shadow-sm flex flex-col justify-between">
             <div className="space-y-1 pb-3 border-b border-zinc-100">
-              <span className="text-[10px] font-black text-red-600 uppercase tracking-widest block">Metas de Arrecadação 2026</span>
+              <span className="text-[10px] font-black text-red-600 uppercase tracking-widest block">Metas de Arrecadação {currentYear}</span>
               <h4 className="text-xs font-black text-zinc-900 uppercase tracking-wider">Progresso do Orçamento</h4>
             </div>
 
@@ -1506,6 +1467,30 @@ Secretariado do CAP-190`);
                   </div>
                 </>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+      {quickPayAlvo && (
+        <div className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-4" id="modal-quick-pay">
+          <div className="bg-white rounded-xl shadow-2xl max-w-sm w-full p-6 space-y-4 text-xs">
+            <h3 className="text-sm font-black uppercase text-zinc-900">Registar quota</h3>
+            <p className="font-bold text-zinc-700">
+              Quota de {MONTHS_FULL[currentMonth - 1]}/{currentYear} de <strong>{quickPayAlvo.nome}</strong> no valor de{" "}
+              {formatAKZ(VALOR_QUOTA_PADRAO)}, paga hoje?
+            </p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setQuickPayAlvo(null)}
+                className="px-4 py-2 bg-zinc-100 hover:bg-zinc-200 rounded-lg font-black cursor-pointer">Cancelar</button>
+              <button type="button"
+                onClick={async () => {
+                  const alvo = quickPayAlvo;
+                  setQuickPayAlvo(null);
+                  await onAddPayment({ militanteId: alvo.id, mes: currentMonth, ano: currentYear, valor: VALOR_QUOTA_PADRAO, dataPagamento: todayISO() });
+                }}
+                className="px-4 py-2 bg-red-700 hover:bg-red-800 text-white rounded-lg font-black cursor-pointer">
+                Confirmar
+              </button>
             </div>
           </div>
         </div>

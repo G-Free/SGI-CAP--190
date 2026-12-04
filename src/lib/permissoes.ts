@@ -1,0 +1,48 @@
+import type { ActiveTab, UserRole } from "../types";
+
+/**
+ * Catálogo de permissões (espelha public.permissoes). A base de dados é que
+ * aplica as permissões; aqui servem só para mostrar/esconder menus e botões.
+ */
+export const PERMISSOES = [
+  "militantes.ver", "militantes.editar", "militantes.eliminar",
+  "quotas.ver", "quotas.registar", "quotas.estornar",
+  "partilha.elaborar", "partilha.autorizar", "partilha.configurar",
+  "actividades.ver", "actividades.editar", "campanha.configurar",
+  "indicadores.ver",
+  "relatorios.cadastrais", "relatorios.financeiros",
+  "utilizadores.gerir", "auditoria.ver",
+] as const;
+
+export type Permissao = (typeof PERMISSOES)[number];
+
+/** Que permissões abrem cada módulo do menu (basta uma). DASHBOARD e INSTRUÇÕES: todos. */
+const MODULOS: { tab: ActiveTab; qualquer: Permissao[] }[] = [
+  { tab: "DASHBOARD", qualquer: [] },
+  { tab: "MILITANTES", qualquer: ["militantes.ver", "militantes.editar", "militantes.eliminar"] },
+  { tab: "QUOTAS", qualquer: ["quotas.registar", "quotas.estornar", "partilha.elaborar", "partilha.autorizar", "partilha.configurar"] },
+  { tab: "INDICADORES", qualquer: ["indicadores.ver"] },
+  { tab: "CRESCIMENTO", qualquer: ["indicadores.ver"] },
+  { tab: "PLANEAMENTO", qualquer: ["actividades.ver", "actividades.editar", "campanha.configurar"] },
+  { tab: "RELATORIOS", qualquer: ["relatorios.cadastrais", "relatorios.financeiros"] },
+  { tab: "UTILIZADORES", qualquer: ["utilizadores.gerir"] },
+  { tab: "AUDITORIA", qualquer: ["auditoria.ver"] },
+  { tab: "INSTRUCOES", qualquer: [] },
+];
+
+export function tabsPermitidas(permissoes: readonly string[]): ActiveTab[] {
+  return MODULOS.filter(m => m.qualquer.length === 0 || m.qualquer.some(p => permissoes.includes(p))).map(m => m.tab);
+}
+
+/**
+ * Variante visual do painel e dos ecrãs (financeira, cadastral ou geral).
+ * Perfis personalizados recebem a variante que melhor corresponde às suas permissões.
+ */
+export function varianteVisual(permissoes: readonly string[]): UserRole {
+  const tem = (p: Permissao) => permissoes.includes(p);
+  if (tem("utilizadores.gerir") || (tem("militantes.editar") && tem("quotas.registar"))) return "Administrador";
+  if (tem("quotas.registar") || tem("quotas.estornar") || tem("partilha.elaborar") || tem("relatorios.financeiros")) {
+    return "Tesoureiro";
+  }
+  return "Secretário";
+}

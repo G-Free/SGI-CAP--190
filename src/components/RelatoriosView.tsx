@@ -18,6 +18,11 @@ import {
 } from "lucide-react";
 import { Militante, QuotaPayment, UserRole } from "../types";
 import { generateReportPDF, generateMonthlySharePDF } from "../lib/pdfReportGenerator";
+import { useData } from "../data/DataProvider";
+import { regrasDoMes } from "../lib/mappers";
+import { usePode } from "../auth/sessao";
+import { currentMonth, currentYear, todayISO, yearOptions } from "../lib/dates";
+import { mesesEmFalta, VALOR_QUOTA_PADRAO } from "../lib/quotas";
 
 interface RelatoriosViewProps {
   militants: Militante[];
@@ -32,19 +37,23 @@ const MONTHS_FULL = [
   "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"
 ];
 
-export function RelatoriosView({ militants, payments, userRole = "Administrador" }: RelatoriosViewProps) {
-  const [activeReport, setActiveReport] = useState<ReportType>(() => {
-    if (userRole === "Tesoureiro") {
-      return "BALANCO_FINANCEIRO";
-    }
-    return "LISTA_GERAL";
-  });
+export function RelatoriosView({ militants, payments }: RelatoriosViewProps) {
+  const pode = usePode();
+  const verCadastrais = pode("relatorios.cadastrais");
+  const verFinanceiros = pode("relatorios.financeiros");
+  const [activeReport, setActiveReport] = useState<ReportType>(() => (verCadastrais ? "LISTA_GERAL" : "BALANCO_FINANCEIRO"));
 
   // Report filter states
   const [bairroFilter, setBairroFilter] = useState("Todos");
   const [generoFilter, setGeneroFilter] = useState("Todos");
   const [anoAdmissaoFilter, setAnoAdmissaoFilter] = useState("Todos");
   const [mesFilter, setMesFilter] = useState("Todos");
+  const data = useData();
+  const anoActual = currentYear();
+  const [anoRelatorio, setAnoRelatorio] = useState<number>(anoActual);
+  const anosDisponiveis = useMemo(() => yearOptions(payments.map(p => p.ano)), [payments]);
+  /** Último mês considerado: o filtrado, ou o mês corrente (ano actual) / Dezembro (anos anteriores). */
+  const mesReferencia = mesFilter === "Todos" ? (anoRelatorio === anoActual ? currentMonth() : 12) : parseInt(mesFilter, 10);
 
   const uniqueBairros = useMemo(() => {
     const bSet = new Set(militants.map(m => m.bairro).filter(Boolean));
@@ -58,8 +67,8 @@ export function RelatoriosView({ militants, payments, userRole = "Administrador"
       if (generoFilter !== "Todos" && m.genero !== generoFilter) return false;
       if (anoAdmissaoFilter !== "Todos") {
         const year = m.dataAdmissao.split("-")[0];
-        if (anoAdmissaoFilter === "Antes de 2025") {
-          if (parseInt(year, 10) >= 2025) return false;
+        if (anoAdmissaoFilter === "ANTES") {
+          if (parseInt(year, 10) >= anoActual - 1) return false;
         } else if (year !== anoAdmissaoFilter) {
           return false;
         }
@@ -80,12 +89,12 @@ export function RelatoriosView({ militants, payments, userRole = "Administrador"
   // Filtered payments based on filtered militants and month filter
   const filteredPaymentsForReports = useMemo(() => {
     const allowedMilitantIds = new Set(filteredMilitantsForReports.map(m => m.id));
-    let result = payments.filter(p => allowedMilitantIds.has(p.militanteId));
+    let result = payments.filter(p => allowedMilitantIds.has(p.militanteId) && p.ano === anoRelatorio);
     if (mesFilter !== "Todos") {
       result = result.filter(p => p.mes === parseInt(mesFilter, 10));
     }
     return result;
-  }, [payments, filteredMilitantsForReports, mesFilter]);
+  }, [payments, filteredMilitantsForReports, mesFilter, anoRelatorio]);
 
   // Format currency helper
   const formatAKZ = (val: number) => {
@@ -140,24 +149,18 @@ export function RelatoriosView({ militants, payments, userRole = "Administrador"
   }, [filteredPaymentsForReports]);
 
   // Compute debtors map (militanteId -> { totalDivida, mesesDevidos })
+  // Dívida = meses exigíveis sem quota paga (calculada a partir das quotas pagas)
   const devedoresMap = useMemo(() => {
-    const listIds = new Set(filteredMilitantsForReports.map(m => m.id));
-    const relevantPayments = payments.filter(p => listIds.has(p.militanteId));
-    const filteredPayments = mesFilter !== "Todos"
-      ? relevantPayments.filter(p => p.mes === parseInt(mesFilter, 10))
-      : relevantPayments;
-
     const map = new Map<string, { totalDivida: number; mesesDevidos: number[] }>();
-    filteredPayments.forEach(p => {
-      if (!p.pago) {
-        const current = map.get(p.militanteId) || { totalDivida: 0, mesesDevidos: [] };
-        current.totalDivida += p.valor;
-        current.mesesDevidos.push(p.mes);
-        map.set(p.militanteId, current);
+    filteredMilitantsForReports.forEach(m => {
+      const meses = mesesEmFalta(m, payments, anoRelatorio, mesReferencia)
+        .filter(mes => mesFilter === "Todos" || mes === parseInt(mesFilter, 10));
+      if (meses.length > 0) {
+        map.set(m.id, { totalDivida: meses.length * VALOR_QUOTA_PADRAO, mesesDevidos: meses });
       }
     });
     return map;
-  }, [filteredMilitantsForReports, payments, mesFilter]);
+  }, [filteredMilitantsForReports, payments, mesFilter, anoRelatorio, mesReferencia]);
 
   // 4. Report: Militants with debt
   const reportDividaList = useMemo(() => {
@@ -186,38 +189,14 @@ export function RelatoriosView({ militants, payments, userRole = "Administrador"
     };
   }, [filteredMilitantsForReports, reportDividaList, devedoresMap]);
 
-  // Load beneficiaries from localStorage
-  const beneficiarios = useMemo(() => {
-    const saved = localStorage.getItem("cap190_quota_beneficiaries");
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch (e) {
-        // ignore
-      }
-    }
-    return [
-      { id: "cap190", nome: "CAP-190 (Comité Local)", percentagem: 40 },
-      { id: "distrito", nome: "Comité de Distrito (Ingombota)", percentagem: 25 },
-      { id: "provincial", nome: "Comité Provincial (Luanda)", percentagem: 15 },
-      { id: "central", nome: "Comité Central (Nacional)", percentagem: 10 },
-      { id: "solidariedade", nome: "Fundo de Solidariedade Social", percentagem: 5 },
-    ];
-  }, []);
-
-  const [localApprovals, setLocalApprovals] = useState<{ [key: string]: any }>(() => {
-    const saved = localStorage.getItem("cap190_quota_distribution_approvals");
-    if (saved) {
-      try { return JSON.parse(saved); } catch (e) {}
-    }
-    return {};
-  });
+  const beneficiarios = data.beneficiarios;
+  const localApprovals = data.approvals;
 
   const selectedReportMonthNum = useMemo(() => {
-    return mesFilter === "Todos" ? 7 : parseInt(mesFilter, 10);
-  }, [mesFilter]);
+    return mesReferencia;
+  }, [mesReferencia]);
 
-  const selectedReportYearNum = 2026; // Current fiscal year
+  const selectedReportYearNum = anoRelatorio;
 
   const partilhaData = useMemo(() => {
     const mNum = selectedReportMonthNum;
@@ -229,10 +208,11 @@ export function RelatoriosView({ militants, payments, userRole = "Administrador"
       .filter(p => p.pago && p.mes === mNum && p.ano === yNum)
       .reduce((sum, p) => sum + p.valor, 0);
 
-    const totalPercent = beneficiarios.reduce((sum, b) => sum + b.percentagem, 0);
+    const regras = regrasDoMes(localApprovals, mNum, yNum, beneficiarios);
+    const totalPercent = regras.reduce((sum, b) => sum + b.percentagem, 0);
     const saldoPercent = Math.max(0, 100 - totalPercent);
 
-    const calculatedShares = beneficiarios.map(b => {
+    const calculatedShares = regras.map(b => {
       const shareVal = Math.round(totalArrecadado * (b.percentagem / 100));
       return {
         ...b,
@@ -261,19 +241,8 @@ export function RelatoriosView({ militants, payments, userRole = "Administrador"
     };
   }, [selectedReportMonthNum, selectedReportYearNum, payments, beneficiarios, localApprovals]);
 
-  const handleSubmeterReport = (approvalKey: string) => {
-    const updated = {
-      ...localApprovals,
-      [approvalKey]: {
-        ...(localApprovals[approvalKey] || {}),
-        submetido: true,
-        dataSubmissao: new Date().toISOString().split("T")[0]
-      }
-    };
-    setLocalApprovals(updated);
-    localStorage.setItem("cap190_quota_distribution_approvals", JSON.stringify(updated));
-    alert(`O relatório homologado do mês de ${MONTHS_FULL[partilhaData.monthNum - 1]} foi submetido digitalmente ao Comité do Distrito com sucesso!`);
-    window.dispatchEvent(new Event("storage"));
+  const handleSubmeterReport = (_approvalKey: string) => {
+    void data.submeter(partilhaData.monthNum, partilhaData.yearNum);
   };
 
   const handlePrint = () => {
@@ -292,422 +261,20 @@ export function RelatoriosView({ militants, payments, userRole = "Administrador"
         partilhaData.isHomologated,
         partilhaData.isSubmetido,
         partilhaData.appState,
-        new Date().toISOString().split("T")[0] // emission date
+        todayISO() // emission date
       );
+      void data.registarExportacao("partilha_mensal_pdf", partilhaData.calculatedShares.length);
     } else {
       generateReportPDF(militants, payments, {
         activeReport,
         bairroFilter,
         generoFilter,
         anoAdmissaoFilter,
-        mesFilter
+        mesFilter,
+        ano: anoRelatorio
       });
+      void data.registarExportacao(`relatorio_${activeReport.toLowerCase()}_pdf`, filteredMilitantsForReports.length);
     }
-  };
-
-  const handleExportPDF_UNUSED = () => {
-    const doc = {
-      setFont: () => {},
-      setFontSize: () => {},
-      setTextColor: () => {},
-      text: () => {},
-      setFillColor: () => {},
-      rect: () => {},
-      triangle: () => {},
-      setDrawColor: () => {},
-      setLineWidth: () => {},
-      line: () => {},
-      addPage: () => {},
-      save: () => {},
-    } as any;
-    
-    // Header Style
-    doc.setFont("Helvetica", "bold");
-    doc.setFontSize(18);
-    doc.setTextColor(185, 28, 28); // red-700
-    doc.text("MPLA", 14, 20);
-    
-    doc.setFont("Helvetica", "bold");
-    doc.setFontSize(12);
-    doc.setTextColor(24, 24, 27); // Zinc-900
-    doc.text("COMITE DE ACCAO DO PARTIDO - 190", 14, 27);
-    
-    doc.setFont("Helvetica", "normal");
-    doc.setFontSize(9);
-    doc.setTextColor(113, 113, 122); // Zinc-500
-    doc.text("Ingombota - Luanda * Angola", 14, 32);
-    doc.text(`Documento de Controle Interno * Emitido em ${formattedToday}`, 14, 37);
-
-    // Draw Official Flag Logo on PDF
-    doc.setFillColor(185, 28, 28); // Red
-    doc.rect(170, 16, 24, 6, "F");
-    doc.setFillColor(24, 24, 27); // Black
-    doc.rect(170, 22, 24, 6, "F");
-    // Gold star centered at 182, 22
-    doc.setFillColor(234, 179, 8); // Gold
-    // Triangle pointing up
-    doc.triangle(182, 20.0, 179.5, 24.0, 184.5, 24.0, "F");
-    // Triangle pointing down
-    doc.triangle(182, 24.7, 179.5, 20.7, 184.5, 20.7, "F");
-    
-    // Decorative Red Bar
-    doc.setDrawColor(185, 28, 28);
-    doc.setLineWidth(1.5);
-    doc.line(14, 42, 196, 42);
-    
-    // Title
-    doc.setFont("Helvetica", "bold");
-    doc.setFontSize(13);
-    doc.setTextColor(24, 24, 27);
-    let title = "";
-    if (activeReport === "LISTA_GERAL") title = "RELATORIO DE LISTAGEM GERAL DE MILITANTES";
-    else if (activeReport === "BALANCO_FINANCEIRO") title = "BALANCO FINANCEIRO DE ARRECADACAO DE QUOTAS - 2026";
-    else if (activeReport === "MILITANTES_DIVIDA") title = "RELATORIO DE INCOMPATIBILIDADE E DIVIDAS DE QUOTAS";
-    else title = "RELATORIO DE MOBILIZACAO: MEMBROS INACTIVOS E SUSPENSOS";
-    doc.text(title, 14, 52);
-    
-    doc.setFontSize(9);
-    let startY = 62;
-
-    // Print active filters on PDF and adjust startY
-    if (bairroFilter !== "Todos" || generoFilter !== "Todos" || anoAdmissaoFilter !== "Todos" || mesFilter !== "Todos") {
-      let filterText = "Filtros aplicados: ";
-      if (bairroFilter !== "Todos") filterText += `Bairro: ${bairroFilter}  |  `;
-      if (generoFilter !== "Todos") filterText += `Gênero: ${generoFilter}  |  `;
-      if (anoAdmissaoFilter !== "Todos") filterText += `Admissão: ${anoAdmissaoFilter}  |  `;
-      if (mesFilter !== "Todos") filterText += `Mês: ${MONTHS_FULL[parseInt(mesFilter, 10) - 1]}  |  `;
-      if (filterText.endsWith("  |  ")) filterText = filterText.substring(0, filterText.length - 5);
-      
-      doc.setFont("Helvetica", "bold");
-      doc.setFontSize(8);
-      doc.setTextColor(185, 28, 28); // red-700
-      doc.text(filterText.toUpperCase(), 14, 58);
-      startY = 68;
-    }
-    
-    if (activeReport === "LISTA_GERAL") {
-      // Header rect
-      doc.setFillColor(244, 244, 245);
-      doc.rect(14, startY, 182, 8, "F");
-      doc.setFont("Helvetica", "bold");
-      doc.text("N Card", 15, startY + 6);
-      doc.text("Nome Completo", 40, startY + 6);
-      doc.text("Gen", 95, startY + 6);
-      doc.text("Bairro", 112, startY + 6);
-      doc.text("Admissao", 135, startY + 6);
-      doc.text("Estado", 158, startY + 6);
-      doc.text("Telefone", 175, startY + 6);
-      
-      startY += 8;
-      doc.setFont("Helvetica", "normal");
-      
-      reportGeneralList.forEach((m) => {
-        if (startY > 265) {
-          doc.addPage();
-          startY = 20;
-          doc.setFillColor(244, 244, 245);
-          doc.rect(14, startY, 182, 8, "F");
-          doc.setFont("Helvetica", "bold");
-          doc.text("N Card", 15, startY + 6);
-          doc.text("Nome Completo", 40, startY + 6);
-          doc.text("Gen", 95, startY + 6);
-          doc.text("Bairro", 112, startY + 6);
-          doc.text("Admissao", 135, startY + 6);
-          doc.text("Estado", 158, startY + 6);
-          doc.text("Telefone", 175, startY + 6);
-          startY += 8;
-          doc.setFont("Helvetica", "normal");
-        }
-        doc.text(m.numeroCartao, 15, startY + 6);
-        let nameText = m.nome;
-        if (nameText.length > 30) nameText = nameText.substring(0, 30) + "...";
-        doc.text(nameText, 40, startY + 6);
-        doc.text(m.genero || "-", 95, startY + 6);
-        let bairroText = m.bairro || "-";
-        if (bairroText.length > 12) bairroText = bairroText.substring(0, 12) + "...";
-        doc.text(bairroText, 112, startY + 6);
-        
-        const formattedDate = m.dataAdmissao ? m.dataAdmissao.split("-").reverse().join("/") : "-";
-        doc.text(formattedDate, 135, startY + 6);
-        doc.text(m.estado, 158, startY + 6);
-        doc.text(m.telefone, 175, startY + 6);
-        
-        doc.setDrawColor(228, 228, 231);
-        doc.setLineWidth(0.2);
-        doc.line(14, startY + 8, 196, startY + 8);
-        startY += 8;
-      });
-
-      // Add general list summary totals row/box
-      if (startY > 230) {
-        doc.addPage();
-        startY = 20;
-      } else {
-        startY += 8;
-      }
-      doc.setFillColor(24, 24, 27);
-      doc.rect(14, startY, 182, 11, "F");
-      doc.setTextColor(255, 255, 255);
-      doc.setFont("Helvetica", "bold");
-      doc.setFontSize(8);
-      doc.text("CONSOLIDADO GERAL", 16, startY + 7);
-      doc.text(`Militantes: ${reportTotals.totalMilitants}  |  Activos: ${reportTotals.totalActivos}  |  Inactivos: ${reportTotals.totalInactivos}  |  Suspensos: ${reportTotals.totalSuspensos}  |  Devedores: ${reportTotals.totalDevedores} (${formatAKZ(reportTotals.valorTotalDivida)})`, 55, startY + 7);
-      doc.setTextColor(24, 24, 27);
-      startY += 15;
-    } else if (activeReport === "BALANCO_FINANCEIRO") {
-      // Header rect
-      doc.setFillColor(244, 244, 245);
-      doc.rect(14, startY, 182, 8, "F");
-      doc.setFont("Helvetica", "bold");
-      doc.text("Mes de Referencia", 16, startY + 6);
-      doc.text("Contribuicoes Registadas", 75, startY + 6);
-      doc.text("Total Arrecadado (AKZ)", 140, startY + 6);
-      
-      startY += 8;
-      doc.setFont("Helvetica", "normal");
-      
-      // If mesFilter !== "Todos", show only the selected month row in summary
-      const monthsToRender = mesFilter === "Todos" 
-        ? reportFinanceBalanco.months 
-        : reportFinanceBalanco.months.filter(m => m.mesNum === parseInt(mesFilter, 10));
-
-      monthsToRender.forEach((m) => {
-        doc.text(m.mesNome, 16, startY + 6);
-        doc.text(`${m.quantidade} pagamentos`, 75, startY + 6);
-        doc.text(formatAKZ(m.total), 140, startY + 6);
-        
-        doc.setDrawColor(228, 228, 231);
-        doc.setLineWidth(0.2);
-        doc.line(14, startY + 8, 196, startY + 8);
-        startY += 8;
-      });
-      
-      // Totals bar
-      doc.setFillColor(24, 24, 27);
-      doc.rect(14, startY, 182, 10, "F");
-      doc.setTextColor(255, 255, 255);
-      doc.setFont("Helvetica", "bold");
-      doc.text("TOTAL CONSOLIDADO", 16, startY + 7);
-      doc.text(`${reportFinanceBalanco.totalCount} pagamentos`, 75, startY + 7);
-      doc.text(formatAKZ(reportFinanceBalanco.totalValue), 140, startY + 7);
-      doc.setTextColor(24, 24, 27);
-      startY += 15;
-
-      // Add detailed breakdown of payments
-      if (startY > 230) {
-        doc.addPage();
-        startY = 20;
-      }
-      doc.setFont("Helvetica", "bold");
-      doc.setFontSize(10);
-      doc.text("DETALHAMENTO DAS CONTRIBUICOES INDIVIDUAIS", 14, startY);
-      startY += 6;
-
-      doc.setFillColor(244, 244, 245);
-      doc.rect(14, startY, 182, 8, "F");
-      doc.setFontSize(8);
-      doc.text("Militante", 16, startY + 6);
-      doc.text("Mes Ref.", 85, startY + 6);
-      doc.text("Valor Pago", 115, startY + 6);
-      doc.text("Data Pagamento", 150, startY + 6);
-      startY += 8;
-      doc.setFont("Helvetica", "normal");
-
-      if (filteredPaymentsForReports.length === 0) {
-        doc.text("Nenhuma contribuicao registada para os filtros selecionados.", 16, startY + 6);
-        startY += 8;
-      } else {
-        filteredPaymentsForReports.forEach((p) => {
-          if (startY > 265) {
-            doc.addPage();
-            startY = 20;
-            doc.setFillColor(244, 244, 245);
-            doc.rect(14, startY, 182, 8, "F");
-            doc.setFont("Helvetica", "bold");
-            doc.text("Militante", 16, startY + 6);
-            doc.text("Mes Ref.", 85, startY + 6);
-            doc.text("Valor Pago", 115, startY + 6);
-            doc.text("Data Pagamento", 150, startY + 6);
-            startY += 8;
-            doc.setFont("Helvetica", "normal");
-          }
-
-          let nameText = p.militanteNome;
-          if (nameText.length > 35) nameText = nameText.substring(0, 35) + "...";
-          doc.text(nameText, 16, startY + 6);
-          doc.text(MONTHS_FULL[p.mes - 1], 85, startY + 6);
-          doc.text(formatAKZ(p.valor), 115, startY + 6);
-          const formattedDate = p.dataPagamento ? p.dataPagamento.split("-").reverse().join("/") : "-";
-          doc.text(formattedDate, 150, startY + 6);
-
-          doc.setDrawColor(228, 228, 231);
-          doc.setLineWidth(0.1);
-          doc.line(14, startY + 8, 196, startY + 8);
-          startY += 8;
-        });
-      }
-    } else if (activeReport === "MILITANTES_DIVIDA") {
-      // Header rect
-      doc.setFillColor(244, 244, 245);
-      doc.rect(14, startY, 182, 8, "F");
-      doc.setFont("Helvetica", "bold");
-      doc.text("N Card", 15, startY + 6);
-      doc.text("Nome Completo", 40, startY + 6);
-      doc.text("Gen", 95, startY + 6);
-      doc.text("Bairro", 112, startY + 6);
-      doc.text("Meses Devidos", 135, startY + 6);
-      doc.text("Total Divida", 168, startY + 6);
-      
-      startY += 8;
-      doc.setFont("Helvetica", "normal");
-      
-      reportDividaList.forEach((m) => {
-        if (startY > 265) {
-          doc.addPage();
-          startY = 20;
-          doc.setFillColor(244, 244, 245);
-          doc.rect(14, startY, 182, 8, "F");
-          doc.setFont("Helvetica", "bold");
-          doc.text("N Card", 15, startY + 6);
-          doc.text("Nome Completo", 40, startY + 6);
-          doc.text("Gen", 95, startY + 6);
-          doc.text("Bairro", 112, startY + 6);
-          doc.text("Meses Devidos", 135, startY + 6);
-          doc.text("Total Divida", 168, startY + 6);
-          startY += 8;
-          doc.setFont("Helvetica", "normal");
-        }
-        doc.text(m.numeroCartao, 15, startY + 6);
-        let nameText = m.nome;
-        if (nameText.length > 30) nameText = nameText.substring(0, 30) + "...";
-        doc.text(nameText, 40, startY + 6);
-        doc.text(m.genero || "-", 95, startY + 6);
-        let bairroText = m.bairro || "-";
-        if (bairroText.length > 12) bairroText = bairroText.substring(0, 12) + "...";
-        doc.text(bairroText, 112, startY + 6);
-        
-        const devInfo = devedoresMap.get(m.id);
-        const mesesText = devInfo ? devInfo.mesesDevidos.map(num => MONTHS_FULL[num - 1].substring(0, 3)).join(", ") : "-";
-        let truncatedMeses = mesesText;
-        if (truncatedMeses.length > 18) truncatedMeses = truncatedMeses.substring(0, 15) + "...";
-        doc.text(truncatedMeses, 135, startY + 6);
-        
-        const valorDividaText = devInfo ? formatAKZ(devInfo.totalDivida) : "0 AKZ";
-        doc.text(valorDividaText, 168, startY + 6);
-        
-        doc.setDrawColor(228, 228, 231);
-        doc.setLineWidth(0.2);
-        doc.line(14, startY + 8, 196, startY + 8);
-        startY += 8;
-      });
-
-      // Consolidation row for debt
-      if (startY > 230) {
-        doc.addPage();
-        startY = 20;
-      } else {
-        startY += 8;
-      }
-      doc.setFillColor(24, 24, 27);
-      doc.rect(14, startY, 182, 11, "F");
-      doc.setTextColor(255, 255, 255);
-      doc.setFont("Helvetica", "bold");
-      doc.setFontSize(8);
-      doc.text("TOTAL DE MILITANTES EM INCUMPRIMENTO", 16, startY + 7);
-      doc.text(`Total Devedores: ${reportTotals.totalDevedores}  |  Divida Consolidada: ${formatAKZ(reportTotals.valorTotalDivida)}`, 100, startY + 7);
-      doc.setTextColor(24, 24, 27);
-      startY += 15;
-    } else {
-      // Non active listing
-      doc.setFillColor(244, 244, 245);
-      doc.rect(14, startY, 182, 8, "F");
-      doc.setFont("Helvetica", "bold");
-      doc.text("N Card", 15, startY + 6);
-      doc.text("Nome Completo", 40, startY + 6);
-      doc.text("Gen", 95, startY + 6);
-      doc.text("Bairro", 112, startY + 6);
-      doc.text("Admissao", 135, startY + 6);
-      doc.text("Estado", 158, startY + 6);
-      doc.text("Telefone", 175, startY + 6);
-      
-      startY += 8;
-      doc.setFont("Helvetica", "normal");
-      
-      reportNonActiveList.forEach((m) => {
-        if (startY > 265) {
-          doc.addPage();
-          startY = 20;
-          doc.setFillColor(244, 244, 245);
-          doc.rect(14, startY, 182, 8, "F");
-          doc.setFont("Helvetica", "bold");
-          doc.text("N Card", 15, startY + 6);
-          doc.text("Nome Completo", 40, startY + 6);
-          doc.text("Gen", 95, startY + 6);
-          doc.text("Bairro", 112, startY + 6);
-          doc.text("Admissao", 135, startY + 6);
-          doc.text("Estado", 158, startY + 6);
-          doc.text("Telefone", 175, startY + 6);
-          startY += 8;
-          doc.setFont("Helvetica", "normal");
-        }
-        doc.text(m.numeroCartao, 15, startY + 6);
-        let nameText = m.nome;
-        if (nameText.length > 30) nameText = nameText.substring(0, 30) + "...";
-        doc.text(nameText, 40, startY + 6);
-        doc.text(m.genero || "-", 95, startY + 6);
-        let bairroText = m.bairro || "-";
-        if (bairroText.length > 12) bairroText = bairroText.substring(0, 12) + "...";
-        doc.text(bairroText, 112, startY + 6);
-        
-        const formattedDate = m.dataAdmissao ? m.dataAdmissao.split("-").reverse().join("/") : "-";
-        doc.text(formattedDate, 135, startY + 6);
-        doc.text(m.estado, 158, startY + 6);
-        doc.text(m.telefone, 175, startY + 6);
-        
-        doc.setDrawColor(228, 228, 231);
-        doc.setLineWidth(0.2);
-        doc.line(14, startY + 8, 196, startY + 8);
-        startY += 8;
-      });
-
-      // Add non active list summary totals row/box
-      if (startY > 230) {
-        doc.addPage();
-        startY = 20;
-      } else {
-        startY += 8;
-      }
-      doc.setFillColor(24, 24, 27);
-      doc.rect(14, startY, 182, 11, "F");
-      doc.setTextColor(255, 255, 255);
-      doc.setFont("Helvetica", "bold");
-      doc.setFontSize(8);
-      doc.text("CONSOLIDADO FORA DE SERVICO", 16, startY + 7);
-      doc.text(`Total Fora de Servico: ${reportNonActiveList.length}  |  Inactivos: ${reportTotals.totalInactivos}  |  Suspensos: ${reportTotals.totalSuspensos}`, 75, startY + 7);
-      doc.setTextColor(24, 24, 27);
-      startY += 15;
-    }
-    
-    // Signatures
-    if (startY > 230) {
-      doc.addPage();
-      startY = 30;
-    } else {
-      startY += 15;
-    }
-    
-    doc.setDrawColor(161, 161, 170);
-    doc.setLineWidth(0.5);
-    doc.line(20, startY, 80, startY);
-    doc.line(120, startY, 180, startY);
-    
-    doc.setFont("Helvetica", "bold");
-    doc.setFontSize(8);
-    doc.setTextColor(113, 113, 122);
-    doc.text("SECRETARIA PARA ADMINISTRACAO", 21, startY + 5);
-    doc.text("COORDENADOR GERAL DO CAP-190", 121, startY + 5);
-    
-    doc.save(`CAP190_Relatorio_${activeReport}_2026.pdf`);
   };
 
   return (
@@ -777,7 +344,7 @@ export function RelatoriosView({ militants, payments, userRole = "Administrador"
           <span className="text-xs font-black text-zinc-900 uppercase tracking-wider">Filtros Activos no Relatório</span>
           <span className="text-[10px] text-zinc-400 font-bold font-sans">(Aplica-se a todos os relatórios abaixo)</span>
         </div>
-        <div className="grid grid-cols-1 sm:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-4">
           {/* Bairro Filter */}
           <div className="space-y-1">
             <label className="text-[10px] font-extrabold text-zinc-400 uppercase tracking-wider block">Sector / Bairro</label>
@@ -819,9 +386,22 @@ export function RelatoriosView({ militants, payments, userRole = "Administrador"
               id="report-ano-filter-select"
             >
               <option value="Todos">Todos os Anos</option>
-              <option value="2026">2026</option>
-              <option value="2025">2025</option>
-              <option value="Antes de 2025">Antes de 2025</option>
+              <option value={String(anoActual)}>{anoActual}</option>
+              <option value={String(anoActual - 1)}>{anoActual - 1}</option>
+              <option value="ANTES">Antes de {anoActual - 1}</option>
+            </select>
+          </div>
+
+          {/* Exercício (ano das quotas) */}
+          <div className="space-y-1">
+            <label className="text-[10px] font-extrabold text-zinc-400 uppercase tracking-wider block">Exercício (Quotas)</label>
+            <select
+              value={anoRelatorio}
+              onChange={(e) => setAnoRelatorio(parseInt(e.target.value, 10))}
+              className="w-full px-3 py-2 text-xs font-semibold border border-zinc-300 rounded-lg focus:outline-none focus:ring-1 focus:ring-red-600 focus:border-red-600 bg-zinc-50 cursor-pointer"
+              id="report-exercicio-select"
+            >
+              {anosDisponiveis.map(a => <option key={a} value={a}>{a}</option>)}
             </select>
           </div>
 
@@ -852,7 +432,7 @@ export function RelatoriosView({ militants, payments, userRole = "Administrador"
             Tipos de Relatórios
           </span>
 
-          {(userRole === "Administrador" || userRole === "Secretário") && (
+          {verCadastrais && (
             <button
               onClick={() => setActiveReport("LISTA_GERAL")}
               className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left text-xs font-bold border transition-all cursor-pointer ${
@@ -870,7 +450,7 @@ export function RelatoriosView({ militants, payments, userRole = "Administrador"
             </button>
           )}
 
-          {(userRole === "Administrador" || userRole === "Tesoureiro") && (
+          {verFinanceiros && (
             <button
               onClick={() => setActiveReport("BALANCO_FINANCEIRO")}
               className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left text-xs font-bold border transition-all cursor-pointer ${
@@ -883,12 +463,12 @@ export function RelatoriosView({ militants, payments, userRole = "Administrador"
               <DollarSign className="w-4 h-4 shrink-0 text-red-600" />
               <div className="leading-tight">
                 <span>Balanço Financeiro de Quotas</span>
-                <span className="text-[9px] text-zinc-400 block font-normal mt-0.5">Arrecadação mensal e totais de 2026</span>
+                <span className="text-[9px] text-zinc-400 block font-normal mt-0.5">Arrecadação mensal e totais de {anoRelatorio}</span>
               </div>
             </button>
           )}
 
-          {(userRole === "Administrador" || userRole === "Secretário") && (
+          {verCadastrais && (
             <button
               onClick={() => setActiveReport("INACTIVOS_SUSPENSOS")}
               className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left text-xs font-bold border transition-all cursor-pointer ${
@@ -906,7 +486,7 @@ export function RelatoriosView({ militants, payments, userRole = "Administrador"
             </button>
           )}
 
-          {(userRole === "Administrador" || userRole === "Tesoureiro" || userRole === "Secretário") && (
+          {(verCadastrais || verFinanceiros) && (
             <button
               onClick={() => setActiveReport("MILITANTES_DIVIDA")}
               className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left text-xs font-bold border transition-all cursor-pointer ${
@@ -924,7 +504,7 @@ export function RelatoriosView({ militants, payments, userRole = "Administrador"
             </button>
           )}
 
-          {(userRole === "Administrador" || userRole === "Tesoureiro" || userRole === "Secretário") && (
+          {(verCadastrais || verFinanceiros) && (
             <button
               onClick={() => setActiveReport("PARTILHA_MENSAL")}
               className={`w-full flex items-center gap-3 px-4 py-3 rounded-lg text-left text-xs font-bold border transition-all cursor-pointer ${
@@ -966,7 +546,7 @@ export function RelatoriosView({ militants, payments, userRole = "Administrador"
             <div className="text-left mb-6 font-sans" id="report-title-section">
               <h2 className="text-base sm:text-lg font-black tracking-wide uppercase text-zinc-950 font-sans leading-snug">
                 {activeReport === "LISTA_GERAL" && "RELATORIO DE LISTAGEM GERAL DE MILITANTES"}
-                {activeReport === "BALANCO_FINANCEIRO" && "BALANCO FINANCEIRO DE ARRECADACAO DE QUOTAS - 2026"}
+                {activeReport === "BALANCO_FINANCEIRO" && `BALANCO FINANCEIRO DE ARRECADACAO DE QUOTAS - ${anoRelatorio}`}
                 {activeReport === "INACTIVOS_SUSPENSOS" && "RELATORIO DE MOBILIZACAO: MEMBROS INACTIVOS E SUSPENSOS"}
                 {activeReport === "MILITANTES_DIVIDA" && "RELATORIO DE INCOMPATIBILIDADE E DIVIDAS DE QUOTAS"}
                 {activeReport === "PARTILHA_MENSAL" && "RELATORIO MENSAL DE DISTRIBUICAO E PARTILHA DE QUOTAS"}
@@ -1073,7 +653,7 @@ export function RelatoriosView({ militants, payments, userRole = "Administrador"
               {activeReport === "BALANCO_FINANCEIRO" && (
                 <div className="space-y-4">
                   <p className="text-zinc-600 italic">
-                    Este balanço representa a arrecadação acumulada de quotas em Kwanzas angolanos (AKZ) efetuadas pelos militantes ao longo dos meses correspondentes do exercício de 2026.
+                    Este balanço representa a arrecadação acumulada de quotas em Kwanzas angolanos (AKZ) efetuadas pelos militantes ao longo dos meses correspondentes do exercício de {anoRelatorio}.
                   </p>
 
                   <table className="w-full text-left border-collapse text-[11px] font-sans">
@@ -1480,7 +1060,7 @@ export function RelatoriosView({ militants, payments, userRole = "Administrador"
                           <span className="text-[7px] text-zinc-500 font-mono mt-0.5 block">
                             {partilhaData.appState.elaborado?.assinado 
                               ? `Registado em: ${partilhaData.appState.elaborado.data.split("-").reverse().join("/")}`
-                              : "Data: ____/____/2026   [ Carimbo ]"}
+                              : `Data: ____/____/${partilhaData.yearNum}   [ Carimbo ]`}
                           </span>
                         </div>
                         
@@ -1501,7 +1081,7 @@ export function RelatoriosView({ militants, payments, userRole = "Administrador"
                           <span className="text-[7px] text-zinc-500 font-mono mt-0.5 block">
                             {partilhaData.appState.autorizado?.assinado 
                               ? `Registado em: ${partilhaData.appState.autorizado.data.split("-").reverse().join("/")}`
-                              : "Data: ____/____/2026   [ Carimbo ]"}
+                              : `Data: ____/____/${partilhaData.yearNum}   [ Carimbo ]`}
                           </span>
                         </div>
                         
