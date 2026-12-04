@@ -11,7 +11,7 @@ export const PERMISSOES = [
   "actividades.ver", "actividades.editar", "campanha.configurar",
   "indicadores.ver",
   "relatorios.cadastrais", "relatorios.financeiros",
-  "utilizadores.gerir", "auditoria.ver",
+  "utilizadores.gerir", "auditoria.ver", "dados.importar",
 ] as const;
 
 export type Permissao = (typeof PERMISSOES)[number];
@@ -31,7 +31,12 @@ const MODULOS: { tab: ActiveTab; qualquer: Permissao[] }[] = [
 ];
 
 export function tabsPermitidas(permissoes: readonly string[]): ActiveTab[] {
-  return MODULOS.filter(m => m.qualquer.length === 0 || m.qualquer.some(p => permissoes.includes(p))).map(m => m.tab);
+  const tabs = MODULOS.filter(m => m.qualquer.length === 0 || m.qualquer.some(p => permissoes.includes(p))).map(m => m.tab);
+  // Importar: exige a permissão do módulo e poder gravar militantes ou quotas.
+  if (permissoes.includes("dados.importar") && (permissoes.includes("militantes.editar") || permissoes.includes("quotas.registar"))) {
+    tabs.splice(tabs.indexOf("INSTRUCOES"), 0, "IMPORTAR");
+  }
+  return tabs;
 }
 
 /**

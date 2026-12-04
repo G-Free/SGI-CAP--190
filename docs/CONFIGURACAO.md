@@ -109,7 +109,17 @@ Antes de carregar dados reais:
 
 ## 8. Dados da versão anterior
 
-A versão protótipo guardava dados fictícios no navegador (`localStorage`). Esses dados não são migrados e a nova versão apaga-os do navegador ao abrir. Para importar dados reais, prepare uma folha com as colunas de `public.militantes` e use **Table Editor → Import data from CSV** com uma conta de Administrador, incluindo a data de consentimento.
+A versão protótipo guardava dados fictícios no navegador (`localStorage`). Esses dados não são migrados e a nova versão apaga-os do navegador ao abrir.
+
+### Carga inicial por Excel (módulo «Importar»)
+
+1. Entre como Administrador e abra **Importar** no menu.
+2. Separador **Militantes**: descarregue o modelo, preencha uma linha por militante (colunas a vermelho obrigatórias; só militantes com consentimento «Sim») e carregue o ficheiro.
+3. Reveja a pré-visualização: as linhas com erro mostram o motivo e podem ser exportadas em CSV. Clique em **Importar N linhas válidas**.
+4. Separador **Quotas (registo financeiro)**: descarregue o modelo **depois** de importar os militantes (traz a lista de cartões registados), preencha uma linha por mês pago e importe da mesma forma.
+5. Cada importação fica na Auditoria (área «Importações (Excel)») e cada registo gravado também, um a um.
+
+O módulo é temporário: quando a carga terminar, retire a permissão **dados.importar** do perfil Administrador em **Utilizadores → Perfis e permissões** e o menu desaparece. As regras da base de dados (cartão único, uma quota paga por mês, datas não futuras, permissões) aplicam-se igualmente aos dados importados.
 
 ## 9. Parâmetros de negócio
 

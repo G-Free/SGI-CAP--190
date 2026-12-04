@@ -55,6 +55,41 @@ interface DataContextValue {
   anularAssinatura: (mes: number, ano: number, etapa: EtapaAprovacao) => Promise<boolean>;
   submeter: (mes: number, ano: number) => Promise<boolean>;
   registarExportacao: (tipo: string, registos: number) => Promise<void>;
+  /** Grava em lote (blocos de 100; se um bloco falhar, tenta linha a linha). */
+  importarMilitantes: (linhas: { linha: number; dados: Omit<Militante, "id"> }[]) => Promise<ResultadoImportacao>;
+  importarQuotas: (linhas: { linha: number; dados: NovaQuotaInput }[]) => Promise<ResultadoImportacao>;
+}
+
+export interface ResultadoImportacao {
+  gravados: number;
+  falhas: { linha: number; erro: string }[];
+}
+
+const BLOCO_IMPORTACAO = 100;
+
+/** Insere por blocos; num bloco com erro, repete linha a linha para isolar as linhas com problema. */
+async function inserirEmLote<T>(
+  tabela: string,
+  linhas: { linha: number; dados: T }[],
+  paraLinha: (d: T) => Record<string, unknown>,
+  onProgresso?: (feitos: number) => void,
+): Promise<ResultadoImportacao> {
+  const res: ResultadoImportacao = { gravados: 0, falhas: [] };
+  for (let i = 0; i < linhas.length; i += BLOCO_IMPORTACAO) {
+    const bloco = linhas.slice(i, i + BLOCO_IMPORTACAO);
+    const { error } = await supabase.from(tabela).insert(bloco.map(l => paraLinha(l.dados)));
+    if (!error) {
+      res.gravados += bloco.length;
+    } else {
+      for (const l of bloco) {
+        const r = await supabase.from(tabela).insert(paraLinha(l.dados));
+        if (r.error) res.falhas.push({ linha: l.linha, erro: mensagemErro(r.error) });
+        else res.gravados += 1;
+      }
+    }
+    onProgresso?.(Math.min(i + BLOCO_IMPORTACAO, linhas.length));
+  }
+  return res;
 }
 
 const DataContext = createContext<DataContextValue | null>(null);
@@ -185,6 +220,20 @@ export function DataProvider({ session, notify, children }: { session: UserSessi
     registarExportacao: async (tipo, registos) => {
       const { error } = await supabase.rpc("registar_exportacao", { p_tipo: tipo, p_registos: registos });
       if (error) console.warn("Falha ao registar exportação", error);
+    },
+    importarMilitantes: async linhas => {
+      const res = await inserirEmLote("militantes", linhas, m => ({ ...militanteToRow(m), consentimento_em: m.consentimentoEm ?? null }));
+      await supabase.rpc("registar_importacao", { p_tipo: "militantes", p_registos: res.gravados, p_rejeitados: res.falhas.length });
+      await reload();
+      return res;
+    },
+    importarQuotas: async linhas => {
+      const res = await inserirEmLote("quotas", linhas, q => ({
+        militante_id: q.militanteId, mes: q.mes, ano: q.ano, valor: q.valor, data_pagamento: q.dataPagamento,
+      }));
+      await supabase.rpc("registar_importacao", { p_tipo: "quotas", p_registos: res.gravados, p_rejeitados: res.falhas.length });
+      await reload();
+      return res;
     },
   };
 

@@ -242,7 +242,16 @@ select testes.esperar_erro($q$update public.profiles set deve_alterar_password =
 -- 10. Perfis configuráveis
 -- ---------------------------------------------------------------------------
 select testes.como(:'admin', 'aal2');
-select testes.afirmar((select count(*) from public.permissoes) = 17, 'catálogo de permissões visível');
+select testes.afirmar((select count(*) from public.permissoes) = 18, 'catálogo de permissões visível');
+select testes.afirmar(exists (select 1 from public.perfil_permissoes pp join public.perfis p on p.id = pp.perfil_id
+                                where p.sistema and pp.permissao = 'dados.importar'), 'Administrador pode importar');
+select public.registar_importacao('militantes', 3, 1);
+select testes.afirmar(exists (select 1 from public.audit_log where tabela = 'importacao' and operacao = 'IMPORT'
+                                and (dados_depois->>'registos')::int = 3), 'importação fica na auditoria');
+select testes.esperar_erro($q$select public.registar_importacao('outra', 1, 0)$q$, 'tipo de importação inválido recusado');
+select testes.como(:'tes', 'aal2');
+select testes.esperar_erro($q$select public.registar_importacao('quotas', 1, 0)$q$, 'tesoureiro sem dados.importar não importa');
+select testes.como(:'admin', 'aal2');
 select testes.esperar_erro(format($q$select public.guardar_perfil(%L, 'Administrador', '', true, '{}')$q$, :'perfil_admin'),
   'perfil Administrador não é editável');
 select testes.esperar_erro(format($q$select public.eliminar_perfil(%L)$q$, :'perfil_admin'), 'perfil Administrador não é eliminável');
