@@ -198,7 +198,51 @@ export interface CanalConfig {
   parametros: Record<string, string>;
   limite_diario: number;
   segredo_definido: boolean;
+  fornecedor_id: string | null;
   updated_at: string;
+}
+
+export type EstadoFornecedor = "Em avaliação" | "Activo" | "Suspenso" | "Encerrado";
+
+export interface FornecedorComunicacao {
+  id: string;
+  nome: string;
+  tipo_api: string;
+  canais: CanalComunicacao[];
+  estado: EstadoFornecedor;
+  razao_social: string;
+  nif: string;
+  pais: string;
+  morada: string;
+  site: string;
+  contacto_nome: string;
+  contacto_email: string;
+  contacto_telefone: string;
+  suporte_email: string;
+  suporte_telefone: string;
+  numero_contrato: string;
+  plano: string;
+  modalidade: "Pré-pago" | "Pós-pago" | "Gratuito/teste";
+  data_inicio: string | null;
+  data_fim: string | null;
+  moeda: "AOA" | "USD" | "EUR";
+  custo_sms: number | null;
+  custo_email: number | null;
+  custo_whatsapp: number | null;
+  orcamento_mensal: number | null;
+  conta_identificador: string;
+  remetentes_aprovados: string;
+  url_painel: string;
+  url_documentacao: string;
+  observacoes: string;
+}
+
+export interface ParametrosNotificacoes {
+  hora_envio: number;
+  janela_inicio: number;
+  janela_fim: number;
+  max_tentativas: number;
+  indicativo: string;
 }
 
 export interface ModeloNotificacao {

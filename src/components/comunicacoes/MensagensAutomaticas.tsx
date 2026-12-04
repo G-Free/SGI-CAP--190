@@ -13,7 +13,7 @@ const INFO: Record<ModeloNotificacao["tipo"], { titulo: string; descricao: strin
   },
   ANIVERSARIO: {
     titulo: "Aniversário", icone: Cake,
-    descricao: "No dia do aniversário de cada militante activo (às 08:00).",
+    descricao: "No dia do aniversário de cada militante activo.",
     exemplo: { nome: "Maria Silva" },
   },
   CONVITE: {
@@ -163,7 +163,7 @@ export function MensagensAutomaticas({ modelos, canais, editavel, onGuardado, on
   return (
     <div className="space-y-4">
       <p className="text-xs text-zinc-600">
-        As mensagens automáticas são geradas todos os dias às 08:00 (hora de Luanda) e enviadas logo a seguir, sem aprovação.
+        As mensagens automáticas são geradas todos os dias à hora definida em «Configuração» (hora de Luanda) e enviadas logo a seguir, sem aprovação.
         Cada militante recebe no máximo uma cobrança por mês, uma mensagem de aniversário por ano e um convite por actividade.
       </p>
       <div className="grid xl:grid-cols-3 gap-4">

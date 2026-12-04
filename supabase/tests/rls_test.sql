@@ -309,10 +309,20 @@ select testes.afirmar((select count(*) from public.modelos_notificacao) = 3, 'ad
 select testes.esperar_erro($q$select * from privado.segredos_canais$q$, 'chaves API não são legíveis pela interface');
 select testes.esperar_erro($q$select * from public.notif_config_envio()$q$, 'configuração de envio só para a Edge Function');
 select testes.esperar_erro($q$update public.canais_comunicacao set activo = true$q$, 'canais só se alteram pela função');
-select public.guardar_canal('SMS', 'africastalking', true, false, 'CAP190', '{"utilizador":"sandbox"}', 100);
-select public.guardar_canal('EMAIL', 'teste', true, false, 'cap190@exemplo.ao', '{}', 100);
+select public.guardar_fornecedor(null, '{"nome":"Africa''s Talking — CAP-190","tipo_api":"africastalking","canais":["SMS"],"estado":"Activo","custo_sms":25,"moeda":"AOA","contacto_email":"vendas@at.example","data_inicio":"2026-12-01","data_fim":"2027-11-30"}') as forn_at \gset
+select testes.afirmar((select razao_social = '' and custo_sms = 25 from public.fornecedores_comunicacao where id = :'forn_at'), 'fornecedor registado com valores por omissão');
+select testes.esperar_erro($q$select public.guardar_fornecedor(null, '{"nome":"Resend SMS","tipo_api":"resend","canais":["SMS"]}')$q$, 'fornecedor não pode declarar canal que não suporta');
+select testes.esperar_erro($q$select public.guardar_fornecedor(null, '{"nome":"africa''s talking — cap-190","tipo_api":"africastalking","canais":["SMS"]}')$q$, 'nomes de fornecedor únicos');
+select testes.esperar_erro($q$select public.guardar_fornecedor(null, '{"nome":"Datas","tipo_api":"resend","canais":["EMAIL"],"data_inicio":"2027-01-01","data_fim":"2026-01-01"}')$q$, 'fim do contrato depois do início');
+select public.guardar_canal('SMS', :'forn_at', true, false, 'CAP190', '{"utilizador":"sandbox"}', 100);
+select testes.afirmar((select fornecedor = 'africastalking' and fornecedor_id = :'forn_at' from public.canais_comunicacao where canal = 'SMS'), 'canal ligado ao fornecedor registado');
+select public.guardar_canal('EMAIL', null, true, false, 'cap190@exemplo.ao', '{}', 100);
 select testes.afirmar((select modo_teste from public.canais_comunicacao where canal = 'EMAIL'), 'fornecedor «teste» fica sempre em modo de teste');
-select testes.esperar_erro($q$select public.guardar_canal('EMAIL', 'twilio', true, false, '', '{}', 100)$q$, 'fornecedor inválido para o canal');
+select testes.esperar_erro(format($q$select public.guardar_canal('EMAIL', %L, true, false, '', '{}', 100)$q$, :'forn_at'), 'fornecedor de SMS não serve para Email');
+select testes.esperar_erro(format($q$select public.eliminar_fornecedor(%L)$q$, :'forn_at'), 'fornecedor em uso não é eliminado');
+select testes.esperar_erro($q$select public.guardar_parametros_notificacoes(7, 8, 21, 3, '244')$q$, 'hora do envio dentro do horário permitido');
+select public.guardar_parametros_notificacoes(9, 0, 24, 4, '244');  -- janela 0–24: testes independentes da hora
+select testes.afirmar((select hora_envio = 9 and max_tentativas = 4 from public.parametros_notificacoes), 'parâmetros gerais guardados');
 select public.definir_chave_canal('SMS', 'chave-secreta-123');
 select testes.afirmar((select segredo_definido from public.canais_comunicacao where canal = 'SMS'), 'chave registada sem ser exposta');
 select testes.afirmar(not exists (select 1 from public.audit_log where dados_depois::text like '%chave-secreta-123%'), 'chave não fica na auditoria');
@@ -336,7 +346,8 @@ select testes.afirmar((select count(*) from public.mensagens where tipo = 'COBRA
 
 select testes.como(:'tes', 'aal2');
 select testes.esperar_erro($q$select public.gerar_notificacoes()$q$, 'tesoureiro não processa notificações');
-select testes.esperar_erro($q$select public.guardar_canal('SMS', 'teste', false, true, '', '{}', 10)$q$, 'tesoureiro não configura canais');
+select testes.esperar_erro($q$select public.guardar_canal('SMS', null, false, true, '', '{}', 10)$q$, 'tesoureiro não configura canais');
+select testes.esperar_erro($q$select public.guardar_fornecedor(null, '{"nome":"X","tipo_api":"resend","canais":["EMAIL"]}')$q$, 'tesoureiro não regista fornecedores');
 
 select testes.como(:'sec');
 select testes.afirmar((select count(*) from public.mensagens) > 0, 'secretário consulta o histórico');
@@ -357,6 +368,15 @@ select public.notif_concluir(id, 'ENVIADA', null, 'AT-1', 'africastalking') from
 select public.notif_concluir(id, 'FALHADA', 'timeout', null, 'teste') from public.mensagens where estado = 'A_ENVIAR' and canal = 'EMAIL';
 select testes.afirmar((select count(*) from public.mensagens where estado = 'ENVIADA' and id_fornecedor = 'AT-1') >= 1, 'envio registado');
 select testes.afirmar((select count(*) from public.mensagens where canal = 'EMAIL' and estado = 'PENDENTE' and erro = 'timeout') >= 1, 'falha volta à fila para nova tentativa');
+select testes.afirmar((select count(*) from public.mensagens where estado = 'ENVIADA' and fornecedor_id = :'forn_at') >= 1, 'mensagem entregue fica associada ao fornecedor');
+reset role;
+set role authenticated;
+select testes.como(:'admin', 'aal2');
+select testes.afirmar((select custo from public.custos_fornecedores(extract(year from now())::int, extract(month from now())::int) where fornecedor_id = :'forn_at') >= 25,
+  'custo mensal estimado por fornecedor');
+select public.guardar_fornecedor(:'forn_at', '{"nome":"Africa''s Talking — CAP-190","tipo_api":"africastalking","canais":["SMS"],"estado":"Suspenso"}');
+select testes.afirmar((select modo_teste from public.canais_comunicacao where canal = 'SMS'), 'fornecedor suspenso põe o canal em modo de teste');
+select testes.esperar_erro(format($q$select public.guardar_canal('SMS', %L, true, false, '', '{}', 100)$q$, :'forn_at'), 'fornecedor suspenso não envia a sério');
 
 reset role;
 \echo 'Todos os testes de segurança da base de dados passaram.'

@@ -13,11 +13,13 @@ import { HistoricoMensagens } from "./HistoricoMensagens";
 import { EnviarMensagem } from "./EnviarMensagem";
 import { MensagensAutomaticas } from "./MensagensAutomaticas";
 import { CanaisApi } from "./CanaisApi";
-import type { CanalConfig, ModeloNotificacao } from "../../types";
+import { FornecedoresView } from "./FornecedoresView";
+import { ConfiguracaoNotificacoes } from "./ConfiguracaoNotificacoes";
+import type { CanalConfig, FornecedorComunicacao, ModeloNotificacao, ParametrosNotificacoes } from "../../types";
 
 export type Notify = (n: { type: "success" | "info" | "warning" | "error"; title: string; message: string }) => void;
 
-type Aba = "MENSAGENS" | "ENVIAR" | "AUTOMATICAS" | "CANAIS";
+type Aba = "MENSAGENS" | "ENVIAR" | "AUTOMATICAS" | "CANAIS" | "FORNECEDORES" | "CONFIGURACAO";
 
 export function ComunicacoesView({ onAddNotification }: { onAddNotification: Notify }) {
   const pode = usePode();
@@ -26,22 +28,30 @@ export function ComunicacoesView({ onAddNotification }: { onAddNotification: Not
     { id: "ENVIAR", nome: "Enviar mensagem", visivel: pode("notificacoes.enviar") },
     { id: "AUTOMATICAS", nome: "Mensagens automáticas", visivel: pode("notificacoes.configurar") || pode("notificacoes.ver") },
     { id: "CANAIS", nome: "Canais e APIs", visivel: pode("notificacoes.configurar") || pode("notificacoes.ver") },
+    { id: "FORNECEDORES", nome: "Fornecedores", visivel: pode("notificacoes.configurar") || pode("notificacoes.ver") },
+    { id: "CONFIGURACAO", nome: "Configuração", visivel: pode("notificacoes.configurar") || pode("notificacoes.ver") },
   ];
   const visiveis = abas.filter(a => a.visivel);
   const [aba, setAba] = useState<Aba>(visiveis[0]?.id ?? "ENVIAR");
   const [canais, setCanais] = useState<CanalConfig[]>([]);
   const [modelos, setModelos] = useState<ModeloNotificacao[]>([]);
+  const [fornecedores, setFornecedores] = useState<FornecedorComunicacao[]>([]);
+  const [parametros, setParametros] = useState<ParametrosNotificacoes | null>(null);
   const [erro, setErro] = useState<string | null>(null);
 
   const carregarConfig = useCallback(async () => {
-    const [c, m] = await Promise.all([
+    const [c, m, f, p] = await Promise.all([
       supabase.from("canais_comunicacao").select("*").order("canal"),
       supabase.from("modelos_notificacao").select("*").order("tipo"),
+      supabase.from("fornecedores_comunicacao").select("*").order("nome"),
+      supabase.from("parametros_notificacoes").select("hora_envio,janela_inicio,janela_fim,max_tentativas,indicativo").maybeSingle(),
     ]);
-    if (c.error || m.error) {
-      setErro(mensagemErro(c.error ?? m.error));
+    if (c.error || m.error || f.error || p.error) {
+      setErro(mensagemErro(c.error ?? m.error ?? f.error ?? p.error));
       return;
     }
+    setFornecedores((f.data ?? []) as FornecedorComunicacao[]);
+    setParametros((p.data ?? null) as ParametrosNotificacoes | null);
     setErro(null);
     setCanais((c.data ?? []) as CanalConfig[]);
     setModelos((m.data ?? []) as ModeloNotificacao[]);
@@ -60,7 +70,7 @@ export function ComunicacoesView({ onAddNotification }: { onAddNotification: Not
         </h2>
         <p className="text-xs font-semibold text-zinc-500 mt-1">
           Notificações de cobrança, aniversário e convites para actividades por SMS, Email e WhatsApp. As mensagens automáticas
-          são geradas todos os dias às 08:00 e enviadas pelos canais configurados.
+          são geradas todos os dias{parametros ? ` às ${String(parametros.hora_envio).padStart(2, "0")}:00` : ""} e enviadas pelos canais configurados.
         </p>
       </div>
 
@@ -68,7 +78,7 @@ export function ComunicacoesView({ onAddNotification }: { onAddNotification: Not
         <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs font-bold text-amber-900" id="aviso-modo-teste">
           {activos.length === 0
             ? "Nenhum canal está activo: as mensagens não são geradas nem enviadas. Active pelo menos um canal em «Canais e APIs»."
-            : `Em modo de teste (${emTeste.map(c => c.canal).join(", ")}): as mensagens ficam registadas como «simuladas» e não são entregues. Quando tiver conta num fornecedor, cole a chave API e desligue o modo de teste.`}
+            : `Em modo de teste (${emTeste.map(c => c.canal).join(", ")}): as mensagens ficam registadas como «simuladas» e não são entregues. Registe o fornecedor, ligue-o ao canal, cole a chave API e desligue o modo de teste — o separador «Configuração» mostra o que falta.`}
         </div>
       )}
       {erro && <p className="text-xs font-bold text-red-700" role="alert">{erro}</p>}
@@ -91,7 +101,16 @@ export function ComunicacoesView({ onAddNotification }: { onAddNotification: Not
           onGuardado={carregarConfig} onAddNotification={onAddNotification} />
       )}
       {aba === "CANAIS" && (
-        <CanaisApi canais={canais} editavel={pode("notificacoes.configurar")} onGuardado={carregarConfig} onAddNotification={onAddNotification} />
+        <CanaisApi canais={canais} fornecedores={fornecedores} editavel={pode("notificacoes.configurar")} onGuardado={carregarConfig}
+          onAddNotification={onAddNotification} onRegistar={() => setAba("FORNECEDORES")} />
+      )}
+      {aba === "FORNECEDORES" && (
+        <FornecedoresView fornecedores={fornecedores} canais={canais} editavel={pode("notificacoes.configurar")}
+          onGuardado={carregarConfig} onAddNotification={onAddNotification} />
+      )}
+      {aba === "CONFIGURACAO" && (
+        <ConfiguracaoNotificacoes parametros={parametros} canais={canais} fornecedores={fornecedores} modelos={modelos}
+          editavel={pode("notificacoes.configurar")} onGuardado={carregarConfig} onAddNotification={onAddNotification} onIrPara={setAba} />
       )}
     </div>
   );
